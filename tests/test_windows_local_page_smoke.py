@@ -59,6 +59,27 @@ class WindowsLocalPageSmokeTests(unittest.TestCase):
         self.assertFalse(smoke._is_browser_page(sentinel, 'notepad.exe', sentinel))
         self.assertFalse(smoke._is_browser_page('VTS_LOCAL_PAGE_other', 'chrome.exe', sentinel))
 
+    def test_edge_warmup_waits_for_a_responsive_window_without_opening_the_fixture(self):
+        smoke = self.module()
+        with tempfile.TemporaryDirectory() as tmp:
+            browser = Path(tmp) / 'Microsoft/Edge/Application/msedge.exe'
+            browser.parent.mkdir(parents=True)
+            browser.touch()
+            window = {'process_name': 'msedge.exe', 'hwnd': 42, 'title': 'New tab'}
+            observations = iter([[], [window], [window]])
+            responses = iter([False, True])
+            desktop = SimpleNamespace(windows=lambda: next(observations),
+                                      responsive=lambda hwnd: next(responses))
+            with patch.dict(smoke.os.environ, {'ProgramFiles(x86)': tmp}), patch.object(
+                    smoke.subprocess, 'Popen') as launch, patch.object(smoke.time, 'sleep'):
+                metadata, _ = smoke._warm_edge(desktop)
+            self.assertTrue(metadata['window_ready'])
+            args = launch.call_args.args[0]
+            self.assertIn('about:blank', args)
+            self.assertNotIn('--no-startup-window', args)
+            self.assertFalse(any('index.html' in arg for arg in args))
+            self.assertFalse(smoke._is_browser_page(window['title'], 'msedge.exe', 'VTS_LOCAL_PAGE_1234'))
+
     def test_browser_inherits_runner_profile_with_python_removed(self):
         smoke = self.module()
         self.assertTrue(hasattr(smoke, '_local_page_environment'),

@@ -134,12 +134,12 @@ class _WindowsDesktop:
         return False
 
 
-def _warm_edge():
+def _warm_edge(desktop):
     """Suppress Edge first-run UI on CI without selecting it as the default.
 
     Use an actual installed executable, never a PATH alias. No fixture URL is
     passed, so warmup cannot supply the observation required by this smoke.
-    The disposable runner owns the background browser lifetime.
+    The disposable runner owns the blank window's lifetime.
     """
     for variable in ('ProgramFiles(x86)', 'ProgramFiles'):
         directory = os.environ.get(variable)
@@ -147,12 +147,22 @@ def _warm_edge():
             continue
         executable = Path(directory) / 'Microsoft/Edge/Application/msedge.exe'
         if executable.is_file():
+            # A background-only launch can exit without ever creating a window.
+            # Wait for a live window before handing the local page to ShellExecute.
             command = [str(executable), '--no-first-run', '--no-default-browser-check',
-                       '--no-startup-window']
+                       '--new-window', 'about:blank']
             process = subprocess.Popen(command, cwd=executable.parent,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(2)
+            deadline = time.monotonic() + 30
+            ready = False
+            while time.monotonic() < deadline:
+                if any(window['process_name'].lower() == 'msedge.exe' and
+                       desktop.responsive(window['hwnd']) for window in desktop.windows()):
+                    ready = True
+                    break
+                time.sleep(0.25)
             return {'executable': str(executable), 'pid': process.pid,
+                    'window_ready': ready,
                     'returncode_after_warmup': process.poll(),
                     'arguments': command[1:]}, process
     return {'available': False}, None
@@ -174,7 +184,7 @@ def smoke_local_page(executable: Path, report_dir: Path):
         if not executable.is_file():
             raise FileNotFoundError(f'Packaged executable missing: {executable}')
         desktop = _WindowsDesktop()
-        result['edge_warmup'], warmup_process = _warm_edge()
+        result['edge_warmup'], warmup_process = _warm_edge(desktop)
         # Contexts exit in reverse order: close our browser window before
         # deleting its HTML. Browser profiles are never created in this tree.
         with (tempfile.TemporaryDirectory(prefix='vts-local-page-ci-') as temporary,
