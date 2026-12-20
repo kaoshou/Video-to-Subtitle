@@ -11,6 +11,8 @@ const guideImages = new Map([
   ['../screenshot_mcp_connect.png', 'screenshot_mcp_connect.png'],
   ['../screenshot_mcp_jobs.png', 'screenshot_mcp_jobs.png'],
   ['../screenshot_mcp_advanced.png', 'screenshot_mcp_advanced.png'],
+  ['images/player-mobile.png', 'player-mobile.png'],
+  ['images/player-caption-settings.png', 'player-caption-settings.png'],
   ['images/batch-flow.svg', 'batch-flow.svg']
 ]);
 const renderImage = markdown.renderer.rules.image;

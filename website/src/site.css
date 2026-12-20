@@ -230,6 +230,19 @@ figure, h1, h2, h3, p { margin-top: 0; }
 .home-update h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); }
 .home-update p:not(.section-kicker) { max-width: 88ch; color: var(--muted); }
 .home-update .home-inline-link { margin-right: 22px; }
+.player-update { display: grid; grid-template-columns: 1.2fr 1fr; align-items: center; gap: clamp(20px, 4vw, 52px); }
+.player-update h2 { line-height: 1.35; }
+.player-update figure { margin: 0; min-width: 0; }
+.player-update img { display: block; width: 100%; border-radius: 12px; }
+.player-update figcaption { margin-top: 8px; text-align: center; }
+.guide-image[href$="/player-caption-settings.png"] { width: min(100%, 300px); }
+.guide-image[href$="/player-mobile.png"] { max-width: 580px; }
+.home-editor-preview.home-mcp { grid-template-columns: .9fr 1.1fr; margin-top: 24px; }
+@media (max-width: 760px) {
+  .player-update, .home-editor-preview.home-mcp { grid-template-columns: 1fr; padding: 18px; }
+  .home-mcp figure { order: 1; }
+}
+
 .home-feature { display: flex; flex-direction: column; padding-top: 20px; border-top: 2px solid var(--blue-dark); }
 .feature-index { font-size: .68rem; font-weight: 750; letter-spacing: .1em; color: var(--blue-dark); margin-bottom: 18px; }
 .home-feature h3 { font-size: 1.45rem; margin-bottom: 12px; }

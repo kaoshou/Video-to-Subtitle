@@ -15,7 +15,9 @@ test('homepage gives a concise first-run path and uses genuine screenshots', asy
     assert.match(html, /字幕安心生成。/);
     assert.match(html, /https:\/\/github\.com\/kaoshou\/Video-to-Subtitle\/releases\/latest/);
     assert.match(html, /\/Video-to-Subtitle\/guide\//);
-    for (const asset of ['screenshot_main.png', 'screenshot_editor.png', 'screenshot_models.png']) assert.ok(html.includes(asset), asset);
+    for (const asset of ['screenshot_main.png', 'screenshot_editor.png', 'screenshot_models.png', 'player-mobile.png']) assert.ok(html.includes(asset), asset);
+    assert.match(html, /雙語字幕與顯示方式/);
+    assert.match(html, /CC → 字幕外觀/);
     assert.doesNotMatch(html, /fonts\.googleapis|google-analytics|gtag\(/);
     assert.doesNotMatch(html, /主操作介面 · v2\.7\.7/);
   } finally {
@@ -34,7 +36,9 @@ test('hero always links to latest downloads regardless of source version', async
       await copyFile(join(root, asset), join(fixture, asset));
     }
     await mkdir(join(fixture, 'docs/images'));
-    await copyFile(join(root, 'docs/images/batch-flow.svg'), join(fixture, 'docs/images/batch-flow.svg'));
+    for (const asset of ['batch-flow.svg', 'player-mobile.png', 'player-caption-settings.png']) {
+      await copyFile(join(root, 'docs/images', asset), join(fixture, 'docs/images', asset));
+    }
     for (const version of ['9.1.2', '9.1.3']) {
       await writeFile(join(fixture, 'pyproject.toml'), '[project]\nversion = "' + version + '"\n');
       const outputRoot = join(fixture, version);

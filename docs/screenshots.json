@@ -1,22 +1,22 @@
 {
-  "version": "2.10.0",
-  "source_commit": "780305264034100d5e9d1df65a18d5a6c523d12e",
+  "version": "2.11.0",
+  "source_commit": "727a9f6a05b81f874fb638fc1be0c90662fc42e2",
   "platform": "Linux",
   "method": "Real application under Xvfb; window client areas; no UI compositing",
   "fixture": "Synthetic lecture slide, silent video, hand-written subtitles, review signals and private MCP demonstration jobs",
-  "capture_run": "https://github.com/kaoshou/Video-to-Subtitle/actions/runs/41874373924",
+  "capture_run": "https://github.com/kaoshou/Video-to-Subtitle/actions/runs/50616338782",
   "captures": [
     {
       "file": "screenshot_main.png",
       "width": 1040,
       "height": 860,
-      "title": "Video to Subtitle (v2.10.0) - 本地語音轉字幕工具"
+      "title": "Video to Subtitle (v2.11.0) - 本地語音轉字幕工具"
     },
     {
       "file": "screenshot_advanced.png",
       "width": 1040,
       "height": 1040,
-      "title": "Video to Subtitle (v2.10.0) - 本地語音轉字幕工具"
+      "title": "Video to Subtitle (v2.11.0) - 本地語音轉字幕工具"
     },
     {
       "file": "screenshot_editor.png",
