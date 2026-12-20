@@ -178,19 +178,112 @@ async function runCase(browser, folder, mode, profile, opts, report) {
             await page.waitForFunction(() => document.querySelector('video').currentTime > 0.1, undefined, { timeout: 10000 });
             await page.locator('video').evaluate(video => video.pause());
             result.nativePlaybackAdvanced = true;
+            await seek(page, 10.5, false);
+            await page.locator('#caption-button').press('Enter');
+            const secondary = page.getByRole('combobox', {name: '副字幕'});
+            assert.equal(await secondary.inputValue(), 'off');
+            await secondary.selectOption('en');
+            await page.keyboard.press('Escape');
+            await page.waitForFunction(() => document.querySelector('#secondary-caption-text').textContent.includes('English cue 10'));
+            assert.equal(await page.locator('#transcript-language').inputValue(), 'zh-TW');
+            const layout = await page.evaluate(() => {
+                const primary = document.querySelector('#caption-text');
+                const secondary = document.querySelector('#secondary-caption-text');
+                const stage = document.querySelector('#video-stage').getBoundingClientRect();
+                const seek = document.querySelector('#seek-slider').getBoundingClientRect();
+                const play = document.querySelector('#big-play').getBoundingClientRect();
+                const a = primary.getBoundingClientRect();
+                const b = secondary.getBoundingClientRect();
+                return {
+                    stacked: a.bottom <= b.top && a.top >= stage.top && a.top >= play.bottom,
+                    inside: b.bottom <= seek.top,
+                    below: a.top >= stage.bottom && b.bottom <= document.querySelector('.player-card').getBoundingClientRect().bottom,
+                    smaller: parseFloat(getComputedStyle(secondary).fontSize) < parseFloat(getComputedStyle(primary).fontSize)
+                };
+            });
+            assert.deepEqual(layout, {stacked:true, smaller:true, inside:!profile.mobile, below:profile.mobile});
+            await capture('dual-captions', true);
+            if (profile.mobile) {
+                await page.setViewportSize({width:844, height:390});
+                await settle(page);
+                assert.ok(await page.locator('#video-stage #caption-text').isVisible(), 'Automatic landscape uses overlay');
+                await page.setViewportSize(profile.viewport);
+                await settle(page);
+                await page.locator('#caption-button').press('Enter');
+                await page.locator('#caption-menu .menu-link').press('Enter');
+                const display = page.getByLabel('顯示方式', {exact:true});
+                assert.equal(await display.inputValue(), 'auto');
+                assert.ok(await page.getByLabel('顯示位置', {exact:true}).isDisabled());
+                await page.getByLabel('字體大小', {exact:true}).selectOption('200');
+                await page.keyboard.press('Escape');
+                for (const width of [320, 390]) {
+                    await page.setViewportSize({width, height:844});
+                    await settle(page);
+                    const bounds = await page.evaluate(() => {
+                        const rect = id => document.getElementById(id).getBoundingClientRect();
+                        const a = rect('caption-text'), b = rect('secondary-caption-text');
+                        return {below:a.top >= rect('video-stage').bottom, stacked:a.bottom <= b.top,
+                            fits:b.bottom <= document.querySelector('.chapter-card').getBoundingClientRect().top &&
+                                document.documentElement.scrollWidth <= innerWidth,
+                            size:parseFloat(getComputedStyle(document.getElementById('caption-text')).fontSize)};
+                    });
+                    assert.ok(bounds.below && bounds.stacked && bounds.fits && bounds.size >= 30, JSON.stringify(bounds));
+                    await capture('dual-below-200-' + width, true);
+                }
+                await page.locator('#caption-button').press('Enter');
+                await page.locator('#caption-menu .menu-link').press('Enter');
+                await display.selectOption('overlay');
+                assert.ok(await page.getByLabel('顯示位置', {exact:true}).isEnabled());
+                await page.keyboard.press('Escape');
+                for (const width of [320, 390]) {
+                    await page.setViewportSize({width, height:844});
+                    await settle(page);
+                    const bounds = await page.evaluate(() => {
+                        const rect = id => document.getElementById(id).getBoundingClientRect();
+                        const stage = rect('video-stage');
+                        const a = rect('caption-text');
+                        const b = rect('secondary-caption-text');
+                        const play = document.querySelector('#big-play');
+                        const playRect = play.getBoundingClientRect();
+                        const visiblePlay = getComputedStyle(play).visibility !== 'hidden' && playRect.height > 0;
+                        if (visiblePlay && playRect.bottom > a.top && playRect.top < b.bottom) {
+                            throw new Error('Play icon obscured by captions');
+                        }
+                        return {top:a.top-stage.top, gap:b.top-a.bottom, bottom:rect('seek-slider').top-b.bottom,
+                            height:stage.height, width:stage.width};
+                    });
+                    assert.ok(bounds.top >= 0 && bounds.gap >= 0 && bounds.bottom >= 0, JSON.stringify(bounds));
+                    assert.ok(Math.abs(bounds.height - bounds.width * 9 / 16) < 1, 'Caption fitting preserves frame size');
+                    await capture('dual-200-' + width, true);
+                }
+                await page.setViewportSize(profile.viewport);
+                await page.locator('#caption-button').press('Enter');
+                await page.locator('#caption-menu .menu-link').press('Enter');
+                await page.locator('.caption-reset-button').click();
+                await page.keyboard.press('Escape');
+            }
+            await seek(page, 20.5, false);
+            assert.match(await page.locator('#caption-text').textContent(), /合成字幕 cue 20/);
+            assert.match(await page.locator('#secondary-caption-text').textContent(), /English cue 20/);
+            await page.locator('#caption-button').press('Enter');
+            await secondary.selectOption('off');
+            await page.keyboard.press('Escape');
+            assert.equal(await page.locator('#secondary-caption-text').isVisible(), false);
+            assert.equal(await page.locator('#caption-text').isVisible(), true);
         }
         const initial = await capture('initial');
-        assert.equal(initial.follow, false, 'Follow must default off');
+        assert.equal(initial.follow, true, 'Follow must default on');
         assert.equal(initial.panelHidden, mode !== 'standalone', 'MP4 starts with transcript; EverCam starts with chapters');
         if (mode !== 'standalone') await click(page, show);
         await page.locator('#transcript-list').evaluate(list => list.scrollIntoView({ block: 'center' }));
         await settle(page);
-        const beforeOff = await capture('opened-default-off');
+        await click(page, '#transcript-follow');
+        const beforeOff = await capture('follow-unchecked');
         assert.equal(beforeOff.rows, 100, 'Initial transcript renders first 100 cues');
         await seek(page, 150.5, opts['--mock-media']);
-        const off = await capture('seek-default-off');
-        assert.equal(off.listScrollTop, beforeOff.listScrollTop, 'Default off must leave transcript scroll unchanged');
-        assert.equal(off.scrollY, beforeOff.scrollY, 'Default-off seek must leave page scroll unchanged');
+        const off = await capture('seek-while-unchecked');
+        assert.equal(off.listScrollTop, beforeOff.listScrollTop, 'Unchecking must leave transcript scroll unchanged');
+        assert.equal(off.scrollY, beforeOff.scrollY, 'Seek must leave page scroll unchanged');
         assert.equal(off.activeText, null, 'Cue 150 is beyond initial window until following is enabled');
         const beforeFollow = await state(page);
         await click(page, '#transcript-follow');

@@ -42,10 +42,11 @@
 
                     <div id="caption-overlay" class="caption-overlay caption-position-bottom"
                         data-theme="white-black" hidden aria-hidden="true">
-                        <span id="caption-text" class="caption-text"></span>
+                        <span id="caption-text" class="caption-text" dir="auto" hidden></span>
+                        <span id="secondary-caption-text" class="caption-text" dir="auto" hidden></span>
                     </div>
 
-                    <div id="loading-spinner" class="loading-spinner" hidden aria-label="影片載入中"></div>
+                    <div id="loading-spinner" class="loading-spinner" role="status" hidden aria-label="影片載入中"></div>
 
                     <button id="big-play" class="big-play" type="button" aria-label="播放影片">
                         <span aria-hidden="true"></span>
@@ -78,14 +79,14 @@
 
                             <div id="caption-menu-wrap" class="menu-wrap" hidden>
                                 <button id="caption-button" class="control-button text-control" type="button"
-                                    aria-label="字幕" aria-haspopup="dialog" aria-expanded="false">CC</button>
+                                    aria-label="CC 字幕" aria-haspopup="dialog" aria-expanded="false">CC</button>
                                 <div id="caption-menu" class="player-menu caption-menu" role="dialog"
                                     aria-label="字幕設定" hidden></div>
                             </div>
 
                             <div class="menu-wrap">
                                 <button id="speed-button" class="control-button text-control speed-button" type="button"
-                                    aria-label="播放速度" aria-haspopup="menu" aria-expanded="false">1×</button>
+                                    aria-label="1× 播放速度" aria-haspopup="menu" aria-expanded="false">1×</button>
                                 <div id="speed-menu" class="player-menu" role="menu" hidden></div>
                             </div>
 
@@ -209,7 +210,10 @@
                         <summary>字幕、速度與選單</summary>
                         <div class="help-topic-content">
                         <p>在 CC 或播放速度按鈕按 Enter、Space 或 ↓ 開啟選單。播放速度清單以 ↑／↓ 移動、Home／End 選到第一／最後一項，Enter 或 Space 套用；套用後回到開啟按鈕。</p>
-                        <p>CC 字幕設定使用 Tab／Shift + Tab 巡覽，Enter 或 Space 選擇字幕語言、關閉字幕或進入「字幕外觀」。字級、底色與位置可在字幕外觀內調整。Esc 關閉並返回 CC 按鈕；Tab 也可離開選單。</p>
+                        <p>在 CC 選單內用 Tab／Shift + Tab 巡覽。以 ↑／↓ 選取主字幕，按 Enter 或 Space 套用。選「關閉」會同時關閉兩行字幕。Esc 關閉選單並返回 CC 按鈕。</p>
+                        <p>有多種語言時，開啟主字幕後，可在 CC 選單的「副字幕」選擇另一種語言，以較小字顯示在下方。若改選副字幕的語言為主字幕，兩者會對調。只想看一種語言時，將「副字幕」設為「關閉」。</p>
+                        <p>開啟「CC → 字幕外觀 → 顯示方式」，選「自動」會在手機直向時將字幕移到影片下方，其他畫面則顯示在影片內。也可直接選「影片內」或「影片下方」。全螢幕時字幕會回到影片內，退出後恢復原設定。</p>
+                        <p>「字幕外觀」可同時調整兩行的字級與底色。顯示在影片內時，可再調整上、中、下位置。子母畫面使用瀏覽器原生主字幕，返回播放器後恢復雙語顯示。</p>
                         </div>
                     </details>
                     <details class="help-topic">
@@ -217,7 +221,7 @@
                         <div class="help-topic-content">
                         <p>EverCam 的「章節／逐字稿」分頁以 ←／→ 切換，Home／End 移至第一／最後分頁；按 Tab 進入分頁內容。章節按鈕以 Enter 或 Space 跳到對應時間。一般 MP4 不顯示章節分頁，直接提供逐字稿。</p>
                         <p>逐字稿先選語言，輸入關鍵字可即時搜尋；「清除」還原全部內容。逐字稿段落以 Enter 或 Space 跳到對應時間並播放；「顯示更多／顯示前段」可瀏覽其他段落。</p>
-                        <p>「跟隨播放」預設關閉，按 Space 勾選後，自動捲動到播放中的字幕；搜尋期間暫停跟隨。跟隨不會搶走鍵盤焦點。</p>
+                        <p>「跟隨播放」預設勾選，逐字稿會自動捲動到播放中的字幕。搜尋或用鍵盤逐句瀏覽時暫停跟隨，清除搜尋並移出字幕清單後恢復。按 Tab 移到「跟隨播放」，再按 Space 可取消或重新啟用。</p>
                         <p>在「閱讀設定」按 Enter 或 Space 展開，以 Tab 巡覽字級、行距、高對比及下載選項；下拉選單用方向鍵選擇。Esc 收合並回到「閱讀設定」；Tab 可直接離開。下載閱讀版 HTML 或 TXT 會包含所選語言的全部逐字稿，亦可勾選時間標記。</p>
                         </div>
                     </details>

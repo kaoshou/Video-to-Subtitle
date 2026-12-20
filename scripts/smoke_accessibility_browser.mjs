@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TITLE = '數位教學｜影片字幕與教材製作';
-const TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'];
+const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'];
 const PROFILES = [
     { name: 'desktop', viewport: { width: 1440, height: 1000 }, mobile: false },
     { name: 'mobile', viewport: { width: 390, height: 844 }, mobile: true }
@@ -194,7 +194,7 @@ async function runPlayer(browser, folder, baselineFolder, mode, profile, opts, r
         await step(result, 'real-media-and-default-state', async () => {
             const state = await page.locator('video').evaluate(v => ({ duration: v.duration, readyState: v.readyState, nativeTracks: v.textTracks.length }));
             assert.ok(state.duration >= 260, JSON.stringify(state));
-            assert.equal(await page.locator('#transcript-follow').isChecked(), false);
+            assert.equal(await page.locator('#transcript-follow').isChecked(), true);
             assert.equal(await page.locator('#transcript-panel').evaluate(el => el.hidden), mode !== 'standalone');
             if (mode === 'standalone') {
                 assert.equal(await page.locator('.chapter-card').isVisible(), true);
@@ -326,6 +326,15 @@ async function runPlayer(browser, folder, baselineFolder, mode, profile, opts, r
             await page.locator('.transcript-item').nth(5).press('Enter');
             await page.waitForFunction(() => Math.abs(document.querySelector('video').currentTime - 5) < 2);
             await page.locator('video').evaluate(v => v.pause());
+            await seek(page, 65.5);
+            assert.ok(await page.evaluate(() => {
+                const focused = document.activeElement;
+                const row = focused.getBoundingClientRect();
+                const viewport = document.querySelector('#transcript-list').getBoundingClientRect();
+                return focused.matches('.transcript-item') && row.bottom > viewport.top && row.top < viewport.bottom;
+            }), 'Following must not scroll a keyboard-focused transcript row out of view');
+            await page.locator('#transcript-follow').press('Space');
+            assert.equal(await page.locator('#transcript-follow').isChecked(), false);
             await page.locator('#transcript-follow').press('Space');
             assert.equal(await page.locator('#transcript-follow').isChecked(), true);
             await seek(page, 250.5);
@@ -431,7 +440,13 @@ async function runPlayer(browser, folder, baselineFolder, mode, profile, opts, r
         });
         await step(result, 'axe-caption-styles-and-escape', async () => {
             await page.locator('#caption-button').press('Enter');
-            await page.locator('#caption-menu .menu-link').press('Enter');
+            await axeScan(page, 'caption-languages', result, axeSource);
+            await page.keyboard.press('End');
+            await page.keyboard.press('Tab');
+            assert.equal(await page.evaluate(() => document.activeElement.id), 'secondary-caption-language');
+            await page.keyboard.press('Tab');
+            assert.ok(await page.locator('#caption-menu .menu-link').evaluate(el => el === document.activeElement));
+            await page.keyboard.press('Enter');
             await axeScan(page, 'caption-styles', result, axeSource);
             await page.keyboard.press('Escape');
             assert.equal(await page.locator('#caption-menu').evaluate(el => el.hidden), true);
@@ -478,6 +493,7 @@ async function runPlayer(browser, folder, baselineFolder, mode, profile, opts, r
             await page.locator('#transcript-language').selectOption('en');
             await page.locator('#transcript-search').fill('needle');
             assert.equal(await page.locator('.transcript-item').count(), 2);
+            assert.equal(await page.locator('.transcript-text mark').first().evaluate(el => el.closest('[lang]').lang), 'en');
             if (!await page.locator('#reading-settings').evaluate(el => el.open)) await page.locator('#reading-settings > summary').click();
             await page.locator('#reading-timestamps').uncheck();
             const html = await downloadTranscript(page, '#transcript-download-html', result, opts, 'reading-download-en');

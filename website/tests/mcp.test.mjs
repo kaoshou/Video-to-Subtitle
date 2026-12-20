@@ -19,7 +19,7 @@ test('MCP guide renders setup, privacy, model selection and workflow screenshots
 test('homepage promotes optional AI collaboration and explains cloud text processing', () => {
   const html = renderHome();
   assert.ok(html.includes('/Video-to-Subtitle/mcp/'));
-  assert.match(html, /v2\.10\.0/);
+  assert.match(html, /AI WORKFLOW \/ MCP/);
   assert.match(html, /MCP 預設關閉/);
   assert.match(html, /字幕文字到所選雲端服務/);
   assert.doesNotMatch(html, /批次大小預設 4/);

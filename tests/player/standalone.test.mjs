@@ -29,6 +29,188 @@ function player(config, {standalone = true, preferences = {}, blockedStorage = f
   return {dom, w, tracks};
 }
 
+test('CC and playback speed names include the displayed text after changes', t => {
+  for (const tracks of [[], [{language:'en', cues:[]}]]) {
+    const {dom,w} = player({mode:'standalone'}, {subtitles:{tracks}});
+    t.after(() => dom.window.close());
+    const doc = w.document;
+    const cc = doc.querySelector('#caption-button');
+    assert.match(cc.getAttribute('aria-label'), /CC.*字幕/);
+    const speed = doc.querySelector('#speed-button');
+    for (const value of ['1.5','2','1']) {
+      doc.querySelector('#speed-menu [data-value="'+value+'"]').click();
+      assert.ok(speed.getAttribute('aria-label').includes(speed.textContent));
+    }
+  }
+});
+
+test('transcript passages inherit the selected language during searching and CC changes', t => {
+  const tracks = ['zh-TW','en','vi','id'].map(language => ({language, cues:[{start:0,end:1,text:'test'}]}));
+  for (const standalone of [true,false]) {
+    const {dom,w} = player({mode:standalone?'standalone':undefined}, {standalone,subtitles:{tracks}});
+    t.after(() => dom.window.close());
+    showTranscript(w,standalone);
+    const doc = w.document;
+    const search = doc.querySelector('#transcript-search');
+    search.value = 'test';
+    search.dispatchEvent(new w.Event('input'));
+    for (const language of ['en','vi','id','zh-TW']) {
+      changeValue(w,'#transcript-language',language);
+      assert.equal(doc.querySelector('.transcript-text mark').closest('[lang]').lang,language);
+      assert.equal(doc.querySelector('#transcript-status').closest('[lang]').lang,'zh-Hant');
+    }
+    doc.querySelector('#caption-menu [data-value="en"]').click();
+    assert.equal(doc.querySelector('.transcript-text').closest('[lang]').lang,'en');
+  }
+});
+
+test('caption display follows orientation, honors overrides and restores them after fullscreen', t => {
+  for (const standalone of [true, false]) {
+    const {dom, w, tracks} = player({mode: standalone ? 'standalone' : 'course'}, {standalone});
+    t.after(() => dom.window.close());
+    const doc = w.document;
+    const stage = doc.querySelector('#video-stage');
+    const text = doc.querySelector('#caption-text');
+    const mode = doc.getElementById('caption-setting-顯示方式');
+    const position = doc.getElementById('caption-setting-顯示位置');
+    assert.ok(mode, 'CC settings offer caption display choices');
+    assert.equal(mode.value, 'auto');
+    const choose = value => { mode.value = value; mode.dispatchEvent(new w.Event('change')); };
+    const rotate = portrait => {
+      w.matchMedia = query => ({matches:portrait && query.includes('portrait')});
+      w.dispatchEvent(new w.Event('resize'));
+    };
+    tracks[0].activeCues = [{text:'測試字幕'}];
+    doc.querySelector('video').dispatchEvent(new w.Event('timeupdate'));
+    assert.ok(stage.contains(text));
+    rotate(true);
+    assert.ok(!stage.contains(text) && doc.querySelector('.player-card').contains(text));
+    assert.ok(position.disabled);
+    choose('overlay');
+    assert.ok(stage.contains(text) && !position.disabled);
+    choose('below');
+    rotate(false);
+    assert.ok(!stage.contains(text));
+    doc.querySelector('#fullscreen-toggle').click();
+    assert.ok(stage.contains(text));
+    doc.querySelector('#fullscreen-toggle').click();
+    assert.ok(!stage.contains(text));
+    assert.equal(text.textContent, '測試字幕');
+    const saved = w.localStorage.getItem('evercam.captionAppearance');
+    const copy = player({}, {standalone, preferences:{'evercam.captionAppearance':saved}});
+    t.after(() => copy.w.close());
+    assert.equal(copy.w.document.getElementById('caption-setting-顯示方式').value, 'below');
+    doc.querySelector('.caption-reset-button').click();
+    assert.equal(mode.value, 'auto');
+    assert.ok(stage.contains(text));
+  }
+});
+
+test('caption space survives silent gaps but disappears when CC is off, even without storage', t => {
+  const {dom, w, tracks} = player({mode:'standalone'}, {blockedStorage:true});
+  t.after(() => dom.window.close());
+  const doc = w.document;
+  const mode = doc.getElementById('caption-setting-顯示方式');
+  assert.ok(mode);
+  mode.value = 'below';
+  mode.dispatchEvent(new w.Event('change'));
+  const box = doc.querySelector('#caption-overlay');
+  for (const cues of [[{text:'有聲'}], []]) {
+    tracks[0].activeCues = cues;
+    doc.querySelector('video').dispatchEvent(new w.Event('timeupdate'));
+    assert.equal(box.hidden, false);
+  }
+  assert.equal(box.textContent.trim(), '');
+  doc.querySelector('#caption-menu button[data-value="off"]').click();
+  assert.equal(box.hidden, true);
+});
+
+test('dual subtitles follow independent cue times and swap when the secondary becomes primary', t => {
+  for (const standalone of [true, false]) {
+    const {dom, w, tracks} = player({mode: standalone ? 'standalone' : 'course', defaultSubtitle:'zh-TW'},
+      {standalone, blockedStorage:true});
+    t.after(() => dom.window.close());
+    const doc = w.document;
+    const secondary = doc.querySelector('#secondary-caption-language');
+    assert.ok(secondary);
+    assert.equal(secondary.value, 'off');
+    assert.deepEqual(Array.from(secondary.options, option => option.value), ['off', 'en']);
+    tracks[0].activeCues = [{text:'中文'}];
+    tracks[1].activeCues = [{text:'English <b>text</b>'}];
+    secondary.value = 'en';
+    secondary.dispatchEvent(new w.Event('change'));
+    assert.deepEqual(tracks.map(track => track.mode), ['hidden', 'hidden']);
+    const primaryText = doc.querySelector('#caption-text');
+    const secondaryText = doc.querySelector('#secondary-caption-text');
+    assert.equal(primaryText.textContent, '中文');
+    assert.equal(secondaryText.textContent, 'English <b>text</b>');
+    assert.equal(secondaryText.children.length, 0);
+    assert.equal(secondaryText.lang, 'en');
+    assert.equal(doc.querySelector('#transcript-language').value, 'zh-TW');
+    tracks[0].activeCues = [];
+    doc.querySelector('video').dispatchEvent(new w.Event('timeupdate'));
+    assert.equal(primaryText.hidden, true);
+    assert.equal(secondaryText.hidden, false);
+    assert.equal(doc.querySelector('#caption-overlay').hidden, false);
+    tracks[0].activeCues = [{text:'下一句'}];
+    doc.querySelector('#caption-menu button[data-value="en"]').click();
+    assert.equal(secondary.value, 'zh-TW');
+    assert.equal(primaryText.lang, 'en');
+    assert.equal(secondaryText.textContent, '下一句');
+    doc.querySelector('#caption-menu button[data-value="off"]').click();
+    assert.deepEqual(tracks.map(track => track.mode), ['disabled', 'disabled']);
+    assert.equal(doc.querySelector('#caption-overlay').hidden, true);
+    assert.equal(secondary.disabled, true);
+  }
+});
+
+test('keyboard users can browse several secondary languages, and PiP restores both tracks', t => {
+  const subtitles = {tracks:['zh-TW', 'en', 'vi'].map(language => ({language, cues:[]}))};
+  const {dom,w,tracks} = player({mode:'standalone',defaultSubtitle:'zh-TW'}, {subtitles});
+  t.after(() => dom.window.close());
+  const doc = w.document;
+  doc.querySelector('#caption-button').click();
+  const select = doc.querySelector('#secondary-caption-language');
+  select.focus();
+  for (const value of ['en', 'vi']) {
+    select.dispatchEvent(new w.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+    select.value = value;
+    select.dispatchEvent(new w.Event('change'));
+    select.dispatchEvent(new w.KeyboardEvent('keyup', {key:'ArrowDown', bubbles:true}));
+    assert.equal(doc.activeElement, select);
+    assert.equal(doc.querySelector('#caption-menu').hidden, false);
+  }
+  select.dispatchEvent(new w.KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+  assert.equal(doc.activeElement, doc.querySelector('#caption-button'));
+  const video = doc.querySelector('video');
+  doc.pictureInPictureElement = video;
+  video.dispatchEvent(new w.Event('enterpictureinpicture'));
+  assert.deepEqual(tracks.map(track => track.mode), ['showing', 'disabled', 'disabled']);
+  doc.pictureInPictureElement = null;
+  video.dispatchEvent(new w.Event('leavepictureinpicture'));
+  assert.deepEqual(tracks.map(track => track.mode), ['hidden', 'disabled', 'hidden']);
+});
+
+test('secondary caption preference is scoped to the player and ignores unavailable languages', t => {
+  const config = {mode:'standalone', packageId:'demo', defaultSubtitle:'zh-TW'};
+  const {dom,w} = player(config);
+  t.after(() => dom.window.close());
+  const secondary = w.document.querySelector('#secondary-caption-language');
+  assert.ok(secondary);
+  secondary.value = 'en';
+  secondary.dispatchEvent(new w.Event('change'));
+  const preferences = {...w.localStorage};
+  for (const [packageId, expected] of [['demo','en'], ['other','off']]) {
+    const copy = player({...config, packageId}, {preferences});
+    t.after(() => copy.dom.window.close());
+    assert.equal(copy.w.document.querySelector('#secondary-caption-language').value, expected);
+  }
+  const single = player(config, {preferences, subtitles:{tracks:[{language:'zh-TW', cues:[]}]}});
+  t.after(() => single.dom.window.close());
+  assert.equal(single.w.document.querySelector('#secondary-caption-language'), null);
+  assert.deepEqual(single.tracks.map(track => track.mode), ['hidden']);
+});
+
 test('EverCam honors an explicitly exported default language or captions off while retaining chapters', t => {
   for (const language of ['en', 'off']) {
     const {dom,w}=player({title:'course',defaultSubtitle:language,
@@ -84,7 +266,7 @@ function transcriptViewport(w, height = () => 100) {
 
 function followControl(w) {
   const checkbox = w.document.querySelector('#transcript-follow');
-  assert.ok(checkbox, 'viewer can opt in to transcript playback following');
+  assert.ok(checkbox, 'viewer can toggle transcript playback following');
   return checkbox;
 }
 
@@ -138,7 +320,7 @@ test('reading preferences are validated and reused without changing follow or la
   assert.equal(w.document.querySelector('#reading-font-size').value,'200');
   assert.equal(w.document.querySelector('#reading-line-height').value,'1.8');
   assert.equal(w.document.body.dataset.readingContrast,'high');
-  assert.equal(w.document.querySelector('#transcript-follow').checked,false);
+  assert.equal(w.document.querySelector('#transcript-follow').checked,true);
   assert.equal(w.document.querySelector('#transcript-language').value,'en');
   const invalid=player({mode:'standalone'}, {preferences:{'vts.readingAppearance':'{"size":"99999","contrast":"red","lineHeight":"0"}'}});
   t.after(()=>invalid.dom.window.close());
@@ -399,19 +581,18 @@ test('named player tool containers expose valid grouping semantics', t => {
   }
 });
 
-test('follow is opt-in and scrolls only the transcript when the current cue leaves view', t => {
+test('follow defaults on and scrolls only the transcript when the current cue leaves view', t => {
   for (const standalone of [true,false]) {
     const {dom,w}=player({mode:standalone?'standalone':undefined,title:'course',defaultSubtitle:'zh-TW'},
                          {standalone,subtitles:searchable});
     t.after(()=>dom.window.close());
     const list=transcriptViewport(w);
     showTranscript(w,standalone);
-    assert.equal(followControl(w).checked,false);
+    assert.equal(followControl(w).checked,true);
     const video=w.document.querySelector('video');
-    video.currentTime=30.5; video.dispatchEvent(new w.Event('timeupdate'));
     assert.equal(list.scrollTop,0);
     const focused=w.document.activeElement;
-    setFollowing(w,true);
+    video.currentTime=30.5; video.dispatchEvent(new w.Event('timeupdate'));
     assert.equal(list.scrollTop,50);
     assert.match(w.document.querySelector('.transcript-item[aria-current="true"]').textContent,/索引的應用/);
     assert.equal(w.document.activeElement,focused, 'following never steals keyboard focus');
@@ -524,23 +705,29 @@ test('empty transcripts disable follow rather than creating an empty scrolling a
     const {dom,w}=player({mode:standalone?'standalone':undefined,title:'empty'}, {standalone,subtitles:{tracks:[]}});
     t.after(()=>dom.window.close());
     assert.equal(followControl(w).disabled,true);
+    assert.equal(followControl(w).checked,false);
   }
 });
 
-test('automatic paging preserves a retained focused cue instead of losing focus to the page', t => {
+test('keyboard browsing keeps the focused cue in view and resumes follow after leaving the list', t => {
   const cues=Array.from({length:300},(_,i)=>({start:i*2,end:i*2+1,text:`段落 ${i}`}));
   const {dom,w}=player({mode:'standalone',title:'long',defaultSubtitle:'en'},
                        {subtitles:{tracks:[{language:'en',cues}]}});
   t.after(()=>dom.window.close());
-  transcriptViewport(w); showTranscript(w,true); setFollowing(w,true);
-  w.document.querySelectorAll('.transcript-item')[99].focus();
+  const list = transcriptViewport(w);
+  const first = w.document.querySelector('.transcript-item');
+  first.focus();
   const video=w.document.querySelector('video');
-  video.currentTime=200.5; video.dispatchEvent(new w.Event('timeupdate'));
-  assert.equal(w.document.activeElement.matches('.transcript-item'),true);
-  assert.match(w.document.activeElement.textContent,/段落 99$/);
+  video.currentTime=80.5; video.dispatchEvent(new w.Event('timeupdate'));
+  assert.equal(list.scrollTop, 0);
+  assert.equal(w.document.querySelector('[aria-current="true"].transcript-item').textContent.endsWith('段落 40'), true);
   assert.equal(w.document.querySelectorAll('.transcript-item').length,100);
   video.currentTime=480.5; video.dispatchEvent(new w.Event('seeked'));
-  assert.equal(w.document.activeElement,followControl(w), 'a removed target has a persistent keyboard fallback');
+  assert.equal(w.document.activeElement,first);
+  followControl(w).focus();
+  video.dispatchEvent(new w.Event('timeupdate'));
+  assert.match(w.document.querySelector('[aria-current="true"].transcript-item').textContent,/段落 240$/);
+  assert.equal(w.document.activeElement,followControl(w));
   assert.equal(w.document.documentElement.scrollTop,0);
 });
 

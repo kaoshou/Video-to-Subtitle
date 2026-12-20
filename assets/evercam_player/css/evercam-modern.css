@@ -333,11 +333,15 @@ h1 {
 }
 
 .caption-overlay {
+    --controls-clearance: 86px;
     position: absolute;
     right: 6%;
     left: 6%;
     z-index: 7;
     display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
     justify-content: center;
     pointer-events: none;
     font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif;
@@ -350,8 +354,11 @@ h1 {
     display: none;
 }
 
-.caption-position-bottom {
-    bottom: 72px;
+.caption-position-bottom,
+.caption-overlay.fit-above-controls {
+    top: auto;
+    bottom: var(--controls-clearance);
+    transform: none;
 }
 
 .caption-position-middle {
@@ -395,6 +402,34 @@ h1 {
     color: #fff;
     background: transparent;
     text-shadow: 0 1px 2px #000, 1px 0 2px #000, -1px 0 2px #000;
+}
+
+/* Outside the video, reserve two lines per language, allowing longer cues to grow. */
+.player-card > .caption-overlay {
+    position: static;
+    transform: none;
+    gap: 4px;
+    padding: 10px 12px;
+    min-height: calc(2.7em * var(--caption-scale, 1) + 20px);
+    background: #182122;
+}
+
+.player-card > .caption-overlay.dual-captions {
+    min-height: calc(4.86em * var(--caption-scale, 1) + 24px);
+}
+
+.player-card > .caption-overlay[data-theme="black-white"] {
+    background: #fff;
+}
+
+.player-card > .caption-overlay .caption-text {
+    padding: 0;
+    background: transparent;
+    text-wrap: balance;
+}
+
+.player-card > .caption-overlay[data-theme="white-black"] #secondary-caption-text {
+    color: #d4e8e7;
 }
 
 .big-play {
@@ -738,6 +773,12 @@ h1 {
     width: 240px;
 }
 
+.caption-menu-heading {
+    padding: 5px 10px 3px;
+    color: rgba(255, 255, 255, 0.76);
+    font-size: 12px;
+}
+
 .player-menu[hidden] {
     display: none;
 }
@@ -826,11 +867,17 @@ h1 {
 
 .caption-setting-row {
     display: grid;
-    grid-template-columns: 82px minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     gap: 9px;
     min-height: 45px;
     padding: 4px 7px;
+}
+
+.caption-setting-row.secondary-caption-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-inline: 10px;
+    font-size: 13px;
 }
 
 .caption-setting-row label {
@@ -841,13 +888,22 @@ h1 {
 .caption-setting-row select {
     width: 100%;
     min-height: 34px;
-    padding: 5px 26px 5px 8px;
+    padding: 5px 4px 5px 8px;
     color: #fff;
     background: #333;
     border: 1px solid rgba(255, 255, 255, 0.24);
     border-radius: 6px;
     font-size: 12px;
 }
+
+#caption-display-note {
+    margin: 0 7px 6px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: #d4e8e7;
+}
+
+.caption-setting-row select:disabled { opacity: 0.62; }
 
 .caption-reset-button {
     width: calc(100% - 14px);
@@ -879,6 +935,11 @@ h1 {
     position: fixed;
     inset: 0;
     z-index: 2147483647;
+}
+
+.video-stage.is-frame-fullscreen #course-video,
+.video-stage:fullscreen #course-video {
+    height: 100%;
 }
 
 body.frame-fullscreen-active {
@@ -990,7 +1051,7 @@ body[data-reading-contrast="high"] .keyboard-hints { color: var(--muted); }
     body, .course-header, .player-card, .chapter-card, .reading-settings-panel { background: Canvas; color: CanvasText; border-color: CanvasText; }
     .course-header::before, .course-header::after { display: none; }
     :is(button, select, input, summary) { forced-color-adjust: auto; }
-    .caption-text { forced-color-adjust: none; }
+    .caption-text, .player-card > .caption-overlay { forced-color-adjust: none; }
     .video-controls, .player-menu { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
     .control-button, .menu-item { color: ButtonText; }
     .reading-tabs button[aria-selected="true"], .transcript-item[aria-current="true"], .chapter-item[aria-current] { outline: 2px solid Highlight; outline-offset: -2px; }
@@ -1461,13 +1522,20 @@ body[data-reading-contrast="high"] .keyboard-hints { color: var(--muted); }
     }
 
     .caption-overlay {
+        --controls-clearance: 76px;
         right: 4%;
         left: 4%;
         font-size: clamp(15px, 4.6vw, 23px);
     }
 
-    .caption-position-bottom {
-        bottom: 52px;
+    .video-stage:has(.caption-position-bottom #secondary-caption-text:not([hidden])) .big-play {
+        top: 17%;
+        width: 44px;
+        height: 44px;
+    }
+
+    .caption-menu {
+        max-width: calc(100vw - 110px);
     }
 
     .control-row {

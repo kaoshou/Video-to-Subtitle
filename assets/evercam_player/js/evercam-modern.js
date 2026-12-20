@@ -42,6 +42,9 @@
     var videoStage = document.getElementById("video-stage");
     var captionOverlay = document.getElementById("caption-overlay");
     var captionText = document.getElementById("caption-text");
+    var secondaryCaptionText = document.getElementById("secondary-caption-text");
+    var secondaryCaptionSelect = null;
+    var captionPositionSelect = null;
     var loadingSpinner = document.getElementById("loading-spinner");
     var bigPlay = document.getElementById("big-play");
     var playToggle = document.getElementById("play-toggle");
@@ -85,12 +88,14 @@
     var chapterButtons = [];
     var nativeTracks = [];
     var activeSubtitleLanguage = "off";
+    var secondaryLanguage = "off";
     var preparingPictureInPicture = false;
     var activeChapterIndex = -1;
     var controlsTimer = null;
     var subtitleStorageKey = standalone
         ? "vts.subtitle." + String(courseConfig.packageId)
         : "evercam.subtitle." + String(courseConfig.title || "course");
+    var secondaryStorageKey = "secondary." + subtitleStorageKey;
     var captionAppearanceStorageKey = "evercam.captionAppearance";
     var captionAppearance = loadCaptionAppearance();
     var captionAppearanceStyle = document.createElement("style");
@@ -131,9 +136,13 @@
         }
     }
 
+    function defaultCaptionAppearance() {
+        return { size: "100", theme: "white-black", position: "bottom", display: "auto" };
+    }
+
     function loadCaptionAppearance() {
-        var defaults = { size: "100", theme: "white-black", position: "bottom" };
-        var stored = readPreference("evercam.captionAppearance");
+        var defaults = defaultCaptionAppearance();
+        var stored = readPreference(captionAppearanceStorageKey);
         if (!stored) {
             return defaults;
         }
@@ -148,6 +157,9 @@
             }
             if (["bottom", "middle", "top"].indexOf(parsed.position) !== -1) {
                 defaults.position = parsed.position;
+            }
+            if (["auto", "overlay", "below"].includes(parsed.display)) {
+                defaults.display = parsed.display;
             }
         } catch (error) {
             return defaults;
@@ -430,11 +442,8 @@
             button.className = "chapter-item";
             button.style.setProperty("--chapter-indent", (Math.min(presentation[index].depth, 5) * 12) + "px");
             button.setAttribute("data-depth", String(presentation[index].depth));
-            button.setAttribute(
-                "aria-label",
-                "播放章節" + (hideChapterNumbers ? "：" : " " + presentation[index].number + "：") +
-                (chapter.title || "未命名章節")
-            );
+            // Let the visible number, title and times form the button's accessible name.
+            button.setAttribute("aria-description", "播放章節，開始時間 " + startTime + "，章節長度 " + chapterDuration);
 
             number.className = "chapter-number";
             number.textContent = presentation[index].number;
@@ -443,14 +452,12 @@
             title.textContent = chapter.title || "未命名章節";
             meta.className = "chapter-meta";
             startLabel.className = "chapter-start chapter-time";
-            startLabel.setAttribute("aria-label", "影片位置 " + startTime);
             startLabel.title = "影片位置 " + startTime;
             startIcon.className = "chapter-time-icon chapter-time-icon--position";
             startIcon.setAttribute("aria-hidden", "true");
             startLabel.appendChild(startIcon);
             startLabel.appendChild(document.createTextNode(startTime));
             durationLabel.className = "chapter-duration chapter-time";
-            durationLabel.setAttribute("aria-label", "章節長度 " + chapterDuration);
             durationLabel.title = "章節長度 " + chapterDuration;
             durationIcon.className = "chapter-time-icon chapter-time-icon--duration";
             durationIcon.setAttribute("aria-hidden", "true");
@@ -570,8 +577,6 @@
         captionMenu.textContent = "";
         captionLanguageView = document.createElement("div");
         captionLanguageView.className = "caption-menu-view";
-        captionLanguageView.setAttribute("role", "menu");
-        captionLanguageView.setAttribute("aria-label", "字幕語言");
         captionStyleView = document.createElement("div");
         captionStyleView.className = "caption-menu-view";
         captionStyleView.hidden = true;
@@ -579,6 +584,48 @@
         captionStyleView.setAttribute("aria-label", "字幕外觀");
         captionMenu.appendChild(captionLanguageView);
         captionMenu.appendChild(captionStyleView);
+        var primaryMenu = document.createElement("div");
+        primaryMenu.setAttribute("role", "menu");
+        primaryMenu.setAttribute("aria-label", "主字幕");
+        captionLanguageView.appendChild(primaryMenu);
+        return primaryMenu;
+    }
+
+    function appendSecondaryControl() {
+        var label = document.createElement("label");
+        label.className = "caption-setting-row secondary-caption-row";
+        label.textContent = "副字幕";
+        secondaryCaptionSelect = document.createElement("select");
+        secondaryCaptionSelect.id = "secondary-caption-language";
+        // A closed native select can fire change on every arrow key or typed letter.
+        var browsing = false;
+        secondaryCaptionSelect.addEventListener("keydown", function (event) {
+            browsing = ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End", "PageUp", "PageDown"].includes(event.key)
+                || (event.key.length === 1 && event.key !== " ");
+        });
+        secondaryCaptionSelect.addEventListener("keyup", function () { browsing = false; });
+        secondaryCaptionSelect.addEventListener("blur", function () { browsing = false; });
+        secondaryCaptionSelect.addEventListener("change", function () {
+            secondaryLanguage = secondaryCaptionSelect.value;
+            savePreference(secondaryStorageKey, secondaryLanguage);
+            syncSubtitleTrackModes();
+            if (!browsing) { closeMenus(true); }
+            showControls();
+        });
+        label.appendChild(secondaryCaptionSelect);
+        captionLanguageView.appendChild(label);
+    }
+
+    function refreshSecondaryOptions() {
+        if (!secondaryCaptionSelect) { return; }
+        secondaryCaptionSelect.replaceChildren(new Option("關閉", "off"));
+        secondaryCaptionSelect.disabled = activeSubtitleLanguage === "off";
+        nativeTracks.forEach(function (item) {
+            if (item.language !== activeSubtitleLanguage) {
+                secondaryCaptionSelect.add(new Option(item.label, item.language));
+            }
+        });
+        secondaryCaptionSelect.value = secondaryLanguage;
     }
 
     function createCaptionSettingRow(labelText, options, currentValue, onChange) {
@@ -616,16 +663,16 @@
         var resetButton = document.createElement("button");
         var sizeSelect;
         var themeSelect;
-        var positionSelect;
+        var displaySelect;
 
         divider.className = "menu-divider";
         divider.setAttribute("aria-hidden", "true");
         appearanceButton.type = "button";
         appearanceButton.className = "menu-item menu-link";
-        appearanceButton.setAttribute("role", "menuitem");
         appearanceButton.textContent = "字幕外觀";
         appearanceButton.addEventListener("click", showCaptionStyleView);
         captionLanguageView.appendChild(divider);
+        if (nativeTracks.length > 1) { appendSecondaryControl(); }
         captionLanguageView.appendChild(appearanceButton);
 
         header.className = "caption-settings-header";
@@ -635,6 +682,19 @@
         backButton.addEventListener("click", showCaptionLanguageView);
         header.appendChild(backButton);
         captionStyleView.appendChild(header);
+
+        displaySelect = createCaptionSettingRow("顯示方式", [
+            { value: "auto", label: "自動" },
+            { value: "overlay", label: "影片內" },
+            { value: "below", label: "影片下方" }
+        ], captionAppearance.display, function (value) {
+            captionAppearance.display = value;
+        });
+        var displayNote = document.createElement("p");
+        displayNote.id = "caption-display-note";
+        displayNote.textContent = "自動模式下，手機直向時字幕在影片下方，全螢幕時回到影片內。";
+        displaySelect.setAttribute("aria-describedby", displayNote.id);
+        captionStyleView.appendChild(displayNote);
 
         sizeSelect = createCaptionSettingRow("字體大小", [
             { value: "75", label: "75%" },
@@ -655,7 +715,7 @@
             captionAppearance.theme = value;
         });
 
-        positionSelect = createCaptionSettingRow("顯示位置", [
+        captionPositionSelect = createCaptionSettingRow("顯示位置", [
             { value: "bottom", label: "下方" },
             { value: "middle", label: "中央" },
             { value: "top", label: "上方" }
@@ -667,10 +727,11 @@
         resetButton.className = "caption-reset-button";
         resetButton.textContent = "恢復預設值";
         resetButton.addEventListener("click", function () {
-            captionAppearance = { size: "100", theme: "white-black", position: "bottom" };
+            captionAppearance = defaultCaptionAppearance();
+            displaySelect.value = captionAppearance.display;
             sizeSelect.value = captionAppearance.size;
             themeSelect.value = captionAppearance.theme;
-            positionSelect.value = captionAppearance.position;
+            captionPositionSelect.value = captionAppearance.position;
             applyCaptionAppearance();
         });
         captionStyleView.appendChild(resetButton);
@@ -693,6 +754,7 @@
     function showCaptionStyleView() {
         captionLanguageView.hidden = true;
         captionStyleView.hidden = false;
+        captionMenu.scrollTop = 0;
         captionStyleView.querySelector(".caption-back-button").focus();
         showControls();
     }
@@ -707,8 +769,11 @@
         var theme = themes[captionAppearance.theme] || themes["white-black"];
 
         captionOverlay.dataset.theme = captionAppearance.theme;
+        captionOverlay.style.setProperty("--caption-scale", Number(captionAppearance.size) / 100);
         captionOverlay.className = "caption-overlay caption-position-" + captionAppearance.position;
         captionText.style.fontSize = captionAppearance.size + "%";
+        secondaryCaptionText.style.fontSize = Number(captionAppearance.size) * 0.8 + "%";
+        fitCaptionOverlay();
 
         // Retain a native cue style for browser picture-in-picture fallback.
         captionAppearanceStyle.textContent = "#course-video::cue{" +
@@ -742,20 +807,81 @@
         return preparingPictureInPicture || pictureInPictureIsActive();
     }
 
-    function updateCaptionOverlay() {
-        var selected = nativeTracks.find(function (item) {
-            return item.language === activeSubtitleLanguage;
-        });
-        var activeCues;
-        var lines = [];
+    function captionsBelowVideo() {
+        if (document.fullscreenElement || document.webkitFullscreenElement || frameFullscreenIsActive()) {
+            return false;
+        }
+        return captionAppearance.display === "below" ||
+            (captionAppearance.display === "auto" && window.matchMedia("(max-width: 640px) and (orientation: portrait)").matches);
+    }
 
-        if (!selected || activeSubtitleLanguage === "off" || shouldUseNativeCaptions()) {
-            captionText.textContent = "";
-            captionOverlay.hidden = true;
+    function fitCaptionOverlay() {
+        // Keep one pair of cue nodes, including when entering/exiting fullscreen.
+        var below = captionsBelowVideo();
+        var container = below ? playerCard : videoStage;
+        var moved = captionOverlay.parentElement !== container;
+        if (moved) { container.appendChild(captionOverlay); }
+        if (captionPositionSelect) { captionPositionSelect.disabled = below; }
+        bigPlay.style.visibility = "";
+        captionOverlay.style.fontSize = "";
+        captionOverlay.classList.remove("fit-above-controls");
+        // Keep the space during pauses in speech, but release it when CC is off.
+        if (below) {
+            captionOverlay.hidden = activeSubtitleLanguage === "off" || shouldUseNativeCaptions();
+            captionOverlay.classList.toggle("dual-captions", secondaryLanguage !== "off");
+            syncChapterHeight();
             return;
         }
+        if (moved) { syncChapterHeight(); }
+        captionOverlay.hidden = captionText.hidden && secondaryCaptionText.hidden;
+        if (captionOverlay.hidden) { return; }
+        // Start each cue at the requested size. Measure wrapped lines, since
+        // the two languages can have very different lengths and line breaks.
+        var stage = videoStage.getBoundingClientRect();
+        var style = getComputedStyle(captionOverlay);
+        var limit = stage.bottom - parseFloat(style.getPropertyValue("--controls-clearance"));
+        var available = limit - stage.top - 4;
+        if (!(available > 0)) { return; }
 
-        activeCues = selected.track.activeCues;
+        var bounds = captionOverlay.getBoundingClientRect();
+        if (bounds.height > available) {
+            // Only the overflowing case requires a search. Scaling the parent
+            // preserves the 80% ratio and leaves the stored preference intact.
+            var low = 0;
+            var high = parseFloat(style.fontSize);
+            while (high - low > 0.1) {
+                var size = (low + high) / 2;
+                captionOverlay.style.fontSize = size + "px";
+                if (captionOverlay.getBoundingClientRect().height <= available) {
+                    low = size;
+                } else {
+                    high = size;
+                }
+            }
+            captionOverlay.style.fontSize = low + "px";
+            bounds = captionOverlay.getBoundingClientRect();
+        }
+        if (bounds.bottom > limit || bounds.top < stage.top) {
+            captionOverlay.classList.add("fit-above-controls");
+            bounds = captionOverlay.getBoundingClientRect();
+        }
+        // On a small paused frame the extra play icon can sit behind the text.
+        // The toolbar and clicking the video remain available.
+        if (!bigPlay.hidden && !secondaryCaptionText.hidden) {
+            var play = bigPlay.getBoundingClientRect();
+            if (play.bottom > bounds.top && play.top < bounds.bottom) {
+                if (document.activeElement === bigPlay) { playToggle.focus({ preventScroll: true }); }
+                bigPlay.style.visibility = "hidden";
+            }
+        }
+    }
+
+    function renderCaption(element, language) {
+        var selected = nativeTracks.find(function (item) {
+            return item.language === language;
+        });
+        var activeCues = selected && selected.track.activeCues;
+        var lines = [];
         if (activeCues) {
             for (var index = 0; index < activeCues.length; index += 1) {
                 if (activeCues[index].text) {
@@ -763,20 +889,36 @@
                 }
             }
         }
-        captionText.textContent = lines.join("\n");
-        captionOverlay.hidden = lines.length === 0;
+        var text = lines.join("\n");
+        if (element.textContent === text && element.hidden === !text) { return false; }
+        element.textContent = text;
+        element.hidden = !text;
+        return true;
+    }
+
+    function updateCaptionOverlay(forceLayout) {
+        // Each language has its own timing, including gaps and overlapping cues.
+        var visible = activeSubtitleLanguage !== "off" && !shouldUseNativeCaptions();
+        var primaryChanged = renderCaption(captionText, visible ? activeSubtitleLanguage : "off");
+        var secondaryChanged = renderCaption(secondaryCaptionText, visible ? secondaryLanguage : "off");
+        if (!primaryChanged && !secondaryChanged && forceLayout !== true) { return; }
+        fitCaptionOverlay();
     }
 
     function syncSubtitleTrackModes() {
+        captionText.lang = activeSubtitleLanguage === "off" ? "" : activeSubtitleLanguage;
+        secondaryCaptionText.lang = secondaryLanguage === "off" ? "" : secondaryLanguage;
         var useNativeRenderer = shouldUseNativeCaptions();
         nativeTracks.forEach(function (item) {
-            if (item.language !== activeSubtitleLanguage) {
-                item.track.mode = "disabled";
-            } else {
+            if (item.language === activeSubtitleLanguage) {
                 item.track.mode = useNativeRenderer ? "showing" : "hidden";
+            } else if (!useNativeRenderer && item.language === secondaryLanguage) {
+                item.track.mode = "hidden";
+            } else {
+                item.track.mode = "disabled";
             }
         });
-        updateCaptionOverlay();
+        updateCaptionOverlay(true);
     }
 
     function installSubtitles() {
@@ -786,13 +928,19 @@
         if (tracks.length === 0 || typeof Cue !== "function") {
             captionMenuWrap.hidden = false;
             captionButton.disabled = true;
-            captionButton.setAttribute("aria-label", "沒有可用的字幕");
+            captionButton.setAttribute("aria-label", "CC 字幕（沒有可用的字幕）");
             captionButton.title = "尚未加入字幕";
             return;
         }
 
-        prepareCaptionMenu();
-        createMenuItem(captionLanguageView, "關閉", "off", setSubtitleLanguage);
+        var primaryMenu = prepareCaptionMenu();
+        if (tracks.length > 1) {
+            var heading = document.createElement("div");
+            heading.className = "caption-menu-heading";
+            heading.textContent = "主字幕";
+            captionLanguageView.insertBefore(heading, primaryMenu);
+        }
+        createMenuItem(primaryMenu, "關閉", "off", setSubtitleLanguage);
         tracks.forEach(function (trackData) {
             var label = getLanguageLabel(trackData);
             var language = trackData.language || "und";
@@ -814,9 +962,9 @@
                 }
             });
             nativeTrack.mode = "disabled";
-            nativeTracks.push({ language: language, track: nativeTrack });
+            nativeTracks.push({ language: language, label: label, track: nativeTrack });
             nativeTrack.addEventListener("cuechange", updateCaptionOverlay);
-            createMenuItem(captionLanguageView, label, language, setSubtitleLanguage);
+            createMenuItem(primaryMenu, label, language, setSubtitleLanguage);
         });
 
         appendCaptionAppearanceControls();
@@ -834,11 +982,20 @@
         if ((!allowDefaultOff || defaultLanguage !== "off") && (!defaultLanguage || languages.indexOf(defaultLanguage) === -1)) {
             defaultLanguage = languages.indexOf("zh-TW") !== -1 ? "zh-TW" : languages[0];
         }
+        var savedSecondary = readPreference(secondaryStorageKey);
+        if (defaultLanguage !== "off" && savedSecondary !== defaultLanguage && languages.includes(savedSecondary)) {
+            secondaryLanguage = savedSecondary;
+        }
         setSubtitleLanguage(defaultLanguage || "off", !standalone);
     }
 
     function setSubtitleLanguage(language, persist) {
+        if (language === "off" || language === secondaryLanguage) {
+            secondaryLanguage = language === "off" ? "off" : activeSubtitleLanguage;
+            if (persist !== false) { savePreference(secondaryStorageKey, secondaryLanguage); }
+        }
         activeSubtitleLanguage = language;
+        refreshSecondaryOptions();
         syncSubtitleTrackModes();
         applyCaptionAppearance();
         captionButton.classList.toggle("is-active", language !== "off");
@@ -884,6 +1041,12 @@
         document.getElementById("transcript-clear").disabled = unavailable;
         if (transcriptFollow) {
             transcriptFollow.disabled = unavailable;
+            transcriptFollow.checked = !unavailable;
+            transcriptList.addEventListener("focusout", function (event) {
+                if (!transcriptList.contains(event.relatedTarget)) {
+                    window.requestAnimationFrame(function () { updateTranscriptPosition(true); });
+                }
+            });
             transcriptFollow.addEventListener("change", function () {
                 syncTranscriptFollowHint();
                 if (transcriptPrevious) {
@@ -1010,6 +1173,8 @@
             time.className = "transcript-time";
             time.textContent = formatTime(cue.start);
             text.className = "transcript-text";
+            text.lang = transcriptLanguage.value;
+            text.dir = "auto";
             appendTranscriptText(text, cue.text, query);
             button.appendChild(time);
             button.appendChild(text);
@@ -1040,7 +1205,9 @@
     }
 
     function updateTranscriptPosition(forceFollow) {
-        var following = transcriptFollow && transcriptFollow.checked && !transcriptFollow.disabled &&
+        // Keep keyboard focus visible while the reader browses a different passage.
+        var browsing = transcriptList.contains(document.activeElement) && document.activeElement.matches(":focus-visible");
+        var following = !browsing && transcriptFollow && transcriptFollow.checked && !transcriptFollow.disabled &&
             !transcriptSearch.value.trim() && !transcriptPanel.hidden && !chapterCard.hidden;
         if (following) {
             var activeIndex = transcriptMatches.findIndex(function (cue) {
@@ -1114,6 +1281,7 @@
     function setPlaybackSpeed(speed) {
         video.playbackRate = Number(speed) || 1;
         speedButton.textContent = video.playbackRate + "×";
+        speedButton.setAttribute("aria-label", speedButton.textContent + " 播放速度");
         markMenuSelection(speedMenu, video.playbackRate);
     }
 
@@ -1139,6 +1307,7 @@
         if (isPlaying && document.activeElement === bigPlay) { playToggle.focus({ preventScroll: true }); }
         bigPlay.hidden = isPlaying;
         videoStage.classList.toggle("is-playing", isPlaying);
+        if (!isPlaying) { fitCaptionOverlay(); }
         playToggle.setAttribute("aria-label", isPlaying ? "暫停" : "播放");
         bigPlay.setAttribute("aria-label", isPlaying ? "暫停影片" : "播放影片");
         showControls();
@@ -1271,9 +1440,10 @@
                 operation = videoStage.requestFullscreen();
             } else if (videoStage.webkitRequestFullscreen) {
                 operation = videoStage.webkitRequestFullscreen();
-            } else if (video.webkitEnterFullscreen && window.top === window.self) {
+            } else if (video.webkitEnterFullscreen && window.top === window.self && !nativeTracks.length) {
                 video.webkitEnterFullscreen();
             } else {
+                // Video-only fullscreen on iPhone cannot render our two HTML captions.
                 enterFrameFullscreen();
                 return;
             }
@@ -1347,6 +1517,7 @@
         fullscreenToggle.setAttribute("aria-label", isFullscreen ? "離開全螢幕" : "全螢幕");
         fullscreenToggle.title = isFrameFullscreen ? "離開框架內全螢幕" : (isFullscreen ? "離開全螢幕" : "全螢幕");
         fullscreenToggle.classList.toggle("is-active", isFullscreen);
+        fitCaptionOverlay();
         showControls();
     }
 
@@ -1412,12 +1583,14 @@
             });
         });
         window.addEventListener("resize", function () {
+            fitCaptionOverlay();
             fitOpenMenus();
             syncChapterHeight();
             updateChapterTitleOverflow();
             updateTranscriptPosition(true);
         });
         window.addEventListener("orientationchange", function () {
+            fitCaptionOverlay();
             fitOpenMenus();
             syncChapterHeight();
             updateChapterTitleOverflow();
