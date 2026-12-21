@@ -908,14 +908,18 @@ class SubtitleTranscriber:
         log = log_callback or (lambda message: None)
         size = batch_size
         reason = 'automatic' if automatic else 'manual'
-        if self.device in ('mlx', 'mps'):
-            log('MLX 原生轉錄目前不提供批次大小控制，沿用 Apple MLX 加速。')
-            size = None
-            reason = 'native'
-        elif not vad_filter:
+        mlx = self.device in ('mlx', 'mps')
+        if not vad_filter:
             log('VAD 已關閉，沿用標準推論，避免長音訊在批次模式下無法切片。')
             size = None
             reason = 'vad_disabled'
+        elif mlx:
+            from mlx_inference import supports_batch
+            import mlx_whisper
+            if not supports_batch(mlx_whisper.transcribe):
+                log('此 MLX 版本不提供批次解碼，沿用原生辨識。')
+                size = None
+                reason = 'unavailable'
         else:
             try:
                 from faster_whisper import BatchedInferencePipeline
@@ -930,12 +934,28 @@ class SubtitleTranscriber:
                             cancel_check_callback=cancel_check_callback)
             if cancelled():
                 return None
+        if size and mlx:
+            # load_model() only resolves the snapshot on Apple. Account for the
+            # weights once, using the same holder as native transcribe().
+            from mlx_inference import prepare_model
+            prepare_model(mlx_whisper.transcribe, self.mlx_model_path)
+            if cancelled():
+                return None
         if size and automatic:
             from batch_policy import choose_batch, probe_resources
             decision = choose_batch(self.model_size, self.device, self.compute_type, probe_resources(self.device))
             size = decision.size
             self.last_batch_decision['rationale'] = decision.reason
             log(f'自動批次決策：{size or "標準推論"}；{decision.reason}。')
+            if mlx and not size:
+                reason = 'memory_limit'
+        elif size and mlx:
+            from batch_policy import mlx_limit, probe_resources
+            limit = mlx_limit(self.model_size, probe_resources(self.device))
+            if not limit or size > limit:
+                size = limit
+                reason = 'memory_limit'
+                log(f'MLX 依統一記憶體調整批次上限：{size or "原生辨識"}。')
         key = (id(self.model), self.device, self.compute_type, self.model_size,
                task, word_timestamps, initial_prompt, hotwords)
         if size and key in self._batch_limits:
@@ -958,6 +978,28 @@ class SubtitleTranscriber:
         output_format = options['output_format']
         task = options['task']
         prepare_audio = bool(size)
+        if size and self.device in ('mlx', 'mps') and self.last_batch_decision['requested_mode'] == 'auto':
+            from mlx_inference import RATE, speech_ranges, prefer_native
+            options['_stage_callback']('audio', 'MLX 分析語音與停頓')
+            try:
+                wave = prepared.get()
+                # A single Whisper window cannot benefit from grouping speech.
+                can_group = not isinstance(wave, (str, bytes, os.PathLike)) and len(wave) > 30 * RATE
+                ranges = speech_ranges(wave) if can_group else []
+                if not ranges or prefer_native(len(wave), ranges):
+                    log('MLX 自動選擇原生辨識，分段能省下的運算較少。')
+                    size = None
+                    self.last_batch_decision.update(effective_size=None, reason='native')
+                else:
+                    options['_mlx_ranges'] = ranges
+                    log(f'MLX 偵測到較多停頓，分成 {len(ranges)} 段辨識。')
+                del wave
+            except ExportCancelled:
+                return None
+            except Exception as error:
+                log(f'MLX 語音分析無法使用（{type(error).__name__}），改用原生辨識。')
+                size = None
+                self.last_batch_decision.update(effective_size=None, reason='unavailable')
         reduced = False
         # Retry progress must never signal completion before the output is committed.
         if progress_callback:
@@ -1037,7 +1079,7 @@ class SubtitleTranscriber:
                 progress_callback(1.0)
             return output
 
-    def _run_once(self, file_path, log_callback=None, progress_callback=None, cancel_check_callback=None, output_format="srt", initial_prompt=None, task="transcribe", force_zh_tw=False, max_chars=35, hotwords=None, clean_punctuation="space", word_timestamps=True, spacing=True, case_correction=True, vad_filter=True, _batch_size=None, _output_path=None, _audio_input=None, _review_evidence=None, _stage_callback=None, _tag_language=True):
+    def _run_once(self, file_path, log_callback=None, progress_callback=None, cancel_check_callback=None, output_format="srt", initial_prompt=None, task="transcribe", force_zh_tw=False, max_chars=35, hotwords=None, clean_punctuation="space", word_timestamps=True, spacing=True, case_correction=True, vad_filter=True, _batch_size=None, _output_path=None, _audio_input=None, _review_evidence=None, _stage_callback=None, _tag_language=True, _mlx_ranges=None):
         """
         執行轉錄
         output_format: "srt", "vtt", "txt", "tsv", "json"
@@ -1120,7 +1162,10 @@ class SubtitleTranscriber:
                     from faster_whisper.audio import decode_audio
                     if log_callback:
                         log_callback("提示: 正在使用內建 PyAV 核心進行高品質音訊解碼...")
-                    audio_input = decode_audio(file_path)
+                    if _audio_input is None or isinstance(_audio_input, (str, bytes, os.PathLike)):
+                        audio_input = decode_audio(file_path)
+                    else:
+                        audio_input = _audio_input
                     print(f"DEBUG: Audio decoded successfully via PyAV, shape={getattr(audio_input, 'shape', None)}")
                 except Exception as av_err:
                     print(f"DEBUG: PyAV decode failed or skipped, falling back to file path: {av_err}")
@@ -1131,13 +1176,13 @@ class SubtitleTranscriber:
                             log_callback(f"❌ 影音解碼失敗且未安裝 FFmpeg: {av_err}")
                         raise RuntimeError(f"影音解碼失敗: {av_err}\n\n系統亦找不到 FFmpeg 工具。\n{err_msg}")
 
-                if not isinstance(audio_input, (str, bytes, os.PathLike)):
+                if not _batch_size and not isinstance(audio_input, (str, bytes, os.PathLike)):
                     from inference_optimizations import as_mlx_audio
                     audio_input = as_mlx_audio(audio_input)
 
                 print("DEBUG: calling MLX whisper transcribe...")
                 if log_callback:
-                    log_callback("提示: 使用 Apple MLX 框架進行 Metal GPU 加速轉錄...\n(註: 此套件轉換時將無法回報即時段落進度，請耐心等候)")
+                    log_callback("使用 Apple MLX 辨識，進度依已完成的音訊區段更新。")
                 
                 native_options = {
                     "task": task,
@@ -1150,18 +1195,33 @@ class SubtitleTranscriber:
                 # 優先使用本地快取之絕對路徑，確保離線環境與自訂目錄下 100% 穩定讀取
                 target_model = self.mlx_model_path
 
-                stage('recognition', 'MLX 辨識期間無逐段進度')
-                result = mlx_whisper.transcribe(
-                    audio_input, 
-                    path_or_hf_repo=target_model,
-                    **native_options
-                )
+                from mlx_inference import transcribe as mlx_transcribe
+                from safe_files import ExportCancelled
+                from batch_quality import BatchQualityError
+                stage('recognition', 'MLX 分段辨識' if _batch_size else 'MLX 原生辨識')
+                try:
+                    if _batch_size and isinstance(audio_input, (str, bytes, os.PathLike)):
+                        raise BatchQualityError('無法準備分段音訊。')
+                    result = mlx_transcribe(mlx_whisper.transcribe, audio_input,
+                        dict(native_options, path_or_hf_repo=target_model), batch_size=_batch_size,
+                        progress=progress_callback, cancelled=cancel_check_callback, stage=stage,
+                        ranges=_mlx_ranges)
+                except ExportCancelled:
+                    return None
+                except (BatchQualityError, MemoryError):
+                    raise
+                except Exception as error:
+                    if not _batch_size:
+                        raise
+                    if any(marker in str(error).lower() for marker in
+                           ('out of memory', 'std::bad_alloc', 'insufficient memory', 'allocation failed')):
+                        raise MemoryError('MLX 記憶體不足') from error
+                    raise BatchQualityError(f'MLX 分段辨識異常（{type(error).__name__}）。') from error
                 
                 class FakeInfo:
                     def __init__(self, lang, dur):
                         self.language = lang
                         self.duration = dur
-                        self.language_probability = 1.0
                         
                 class FakeSegment:
                     def __init__(self, s, e, t, words=None, avg_logprob=None, compression_ratio=None):
@@ -1232,8 +1292,9 @@ class SubtitleTranscriber:
 
         if log_callback:
             log_lang = info.language.upper() if hasattr(info, 'language') and info.language else "UNKNOWN"
-            log_prob = getattr(info, 'language_probability', 1.0)
-            log_callback(f"偵測來源語言: {log_lang} (信心度: {log_prob:.2f})")
+            log_prob = getattr(info, 'language_probability', None)
+            confidence = f" (信心度: {log_prob:.2f})" if log_prob is not None else ""
+            log_callback(f"偵測來源語言: {log_lang}{confidence}")
             log_callback(f"影片長度: {datetime.timedelta(seconds=int(total_duration))}")
         
         ext = f".{output_format.lower()}"
@@ -1703,7 +1764,7 @@ class SubtitleTranscriber:
                             handle_segment_output(r_seg['start'], r_seg['end'], r_seg['text'], output_i)
                             output_i += 1
 
-                if progress_callback and total_duration > 0:
+                if progress_callback and total_duration > 0 and getattr(self, 'model_type', None) != 'mlx-whisper':
                     progress = min(seg_end / total_duration, 1.0)
                     progress_callback(progress)
                 

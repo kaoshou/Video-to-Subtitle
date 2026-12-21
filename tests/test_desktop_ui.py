@@ -174,9 +174,21 @@ class DesktopUI(unittest.TestCase):
         app.device_var.set('mlx')
         self.root.update()
         self.assertEqual(app.combo_batch_size.cget('state'), 'disabled')
-        self.assertEqual(app.chk_batch.cget('state'), 'disabled')
+        self.assertEqual(app.chk_batch.cget('state'), 'normal')
+        self.assertFalse(app.mlx_batch_var.get())
         self.assertIn('MLX', app.batch_hint.cget('text'))
+        app.chk_batch.toggle()
+        self.assertTrue(app.mlx_batch_var.get())
+        self.assertNotIn('16', app.combo_batch_size.cget('values'))
+        app.mlx_batch_size_var.set('2')
+        self.assertEqual(app.selected_batch_size(), 2)
+        self.assertIn('每批最多 2 段', app.batch_hint.cget('text'))
+        self.assertEqual(app.combo_batch_size.cget('state'), 'normal')
+        app.chk_batch.toggle()
         app.device_var.set('cpu')
+        self.assertTrue(app.batch_acceleration_var.get())
+        self.assertEqual(app.selected_batch_size(), 'auto')
+        self.assertIn('32', app.combo_batch_size.cget('values'))
         self.assertEqual(app.chk_batch.cget('state'), 'normal')
         app.vad_filter_var.set(False)
         self.root.update()
@@ -325,6 +337,8 @@ class DesktopUI(unittest.TestCase):
             self.root.hotwords_var.set('字幕, 研習')
             self.root.batch_acceleration_var.set(True)
             self.root.batch_size_var.set('8')
+            self.root.mlx_batch_var.set(True)
+            self.root.mlx_batch_size_var.set('2')
             self.root.cpu_threads_var.set('8')
             self.root.save_settings()
             self.assertTrue(Path(self.root.config_file).is_file())
@@ -336,8 +350,138 @@ class DesktopUI(unittest.TestCase):
             self.assertEqual(self.root.get_clean_model_name(), 'small')
             self.assertEqual(self.root.hotwords_var.get(), '字幕, 研習')
             self.assertTrue(self.root.batch_acceleration_var.get())
+            self.assertTrue(self.root.mlx_batch_var.get())
+            self.assertEqual(self.root.selected_batch_size('mlx'), 2)
             self.assertEqual(self.root.batch_size_var.get(), '8')
             self.assertEqual(self.root.cpu_threads_var.get(), '8')
+
+    def test_tall_window_gives_surplus_height_to_messages(self):
+        app = self.main_app()
+        app.geometry('1040x1100')
+        for expanded in (False, True, False):
+            if expanded != app.is_adv_settings_visible:
+                app.btn_toggle_adv.invoke()
+            app.update()
+            canvas = app.settings_frame._parent_canvas
+            self.assertLessEqual(canvas.winfo_height() - app.settings_frame.winfo_reqheight(), 12)
+            self.assert_buttons_visible(app, ['開始產生字幕', '取消'])
+        app.geometry('800x600')
+        app.update()
+        self.assert_buttons_visible(app, ['開始產生字幕', '取消'])
+        self.assertGreater(canvas.winfo_height(), 40)
+
+    def test_batch_player_from_queue_exports_both_and_retains_home_list(self):
+        from scripts.smoke_web_export import run_smoke
+        from zipfile import ZipFile
+        app = self.main_app()
+        root = Path(self.temp.name)
+        run_smoke(root)
+        video = root / 'demo.mp4'
+        app.add_files_from_paths([str(video)])
+        app.open_web_player()
+        app.update()
+        picker = next(w for w in app.winfo_children()
+                      if isinstance(w, self.ctk.CTkToplevel) and w.title() == '網頁播放器')
+        actions = {w.cget('text'): w for w in self.widgets(picker) if isinstance(w, self.ctk.CTkButton)}
+        self.assertIn('批次匯出教材', actions)
+        actions['批次匯出教材'].invoke()
+        app.update()
+        top = next(w for w in app.winfo_children()
+                   if isinstance(w, self.ctk.CTkToplevel) and w.title() == '批次匯出教材')
+        self.assert_buttons_visible(top, ['加入影片', '加入資料夾', '開始匯出', '關閉'])
+        self.assertEqual(len(top.paths),1)
+        import tkinter as tk
+        tk.Misc.focus_force(top.formats)
+        app.update()
+        top.formats.event_generate('<Right>')
+        top.formats.event_generate('<Right>')
+        app.update()
+        self.assertEqual(top.formats.get(), '兩者都要')
+        self.assertTrue(top.threshold.winfo_ismapped())
+        tk.Misc.focus_force(top.threshold)
+        app.update()
+        top.threshold.event_generate('<Down>')
+        top.threshold.event_generate('<Down>')
+        self.assertEqual(top.threshold.get(), '95%')
+        top.start_button.invoke()
+        deadline = time.monotonic()+10
+        while top.job and time.monotonic()<deadline:
+            app.update()
+            time.sleep(.02)
+        self.assertIsNone(top.job)
+        self.assertEqual(app.file_list, [str(video)])
+        self.assertIn('完成', top.status.cget('text'))
+        with ZipFile(root/'demo-scorm.zip') as z:
+            self.assertIn(b'"scormThreshold": 95', z.read('player-config.js'))
+        self.assertTrue((root/'demo-web-2'/'index.html').is_file())
+        top.close()
+    def test_scorm_separate_from_html(self):
+        app = self.main_app()
+        app.open_web_player()
+        app.update()
+        picker = next(w for w in app.winfo_children()
+                      if isinstance(w, self.ctk.CTkToplevel) and w.title() == '網頁播放器')
+        options = {w.cget('text'): w for w in self.widgets(picker) if isinstance(w, self.ctk.CTkButton)}
+        for option in ('一般影片＋字幕', 'EverCam 課程轉換', 'OpenCam 置入字幕', 'Moodle 教材包（SCORM 1.2）'):
+            self.assertIn(option, options)
+            self.assertEqual(int(app.tk.call(str(options[option]), 'cget', '-takefocus')), 1)
+        moodle = options['Moodle 教材包（SCORM 1.2）']
+        import tkinter as tk
+        tk.Misc.focus_force(moodle)
+        app.update()
+        moodle.event_generate('<Return>')
+        app.update()
+        top = next(w for w in app.winfo_children()
+                   if isinstance(w, self.ctk.CTkToplevel) and w.title() == 'Moodle 教材包（SCORM 1.2）')
+        self.assert_buttons_visible(top, ['選擇 MP4', '選擇 EverCam 資料夾', '匯出 ZIP', '關閉'])
+        self.assertLessEqual(abs(top.status.winfo_rooty() - top.export_button.winfo_rooty()), 12)
+        self.assertLessEqual(top.winfo_height() - top.winfo_reqheight(), 16)
+        from unittest.mock import patch
+        from scripts.smoke_web_export import run_smoke
+        from zipfile import ZipFile
+        root = Path(self.temp.name)
+        html = run_smoke(root)
+        target = root / 'demo.zip'
+        from types import SimpleNamespace
+        (html.folder / 'config.js').write_text('var config={title:"Demo",index:[]};', encoding='utf8')
+        top.drop(SimpleNamespace(data=app.tk.call('list', str(html.folder / 'media.mp4'))))
+        self.assertEqual(top.course.chapters, [])
+        from ui_theme import ACCENT, SURFACE
+        self.assertEqual(top.evercam.cget('fg_color'), ACCENT)
+        self.assertEqual(top.mp4.cget('fg_color'), SURFACE)
+        top.drop(SimpleNamespace(data=app.tk.call('list', str(root / 'demo.mp4'))))
+        self.assertEqual(top.mp4.cget('fg_color'), ACCENT)
+        self.assertEqual(top.evercam.cget('fg_color'), SURFACE)
+        self.assertEqual(top.course.video.name, 'demo.mp4')
+        self.assertIn('demo.mp4', top.source.cget('text'))
+        with patch('scorm_dialog.messagebox.showerror') as error:
+            top.drop(SimpleNamespace(data='{missing.mp4}'))
+            error.assert_called_once()
+            self.assertIsNone(top.course)
+            self.assertEqual(top.export_button.cget('state'), 'disabled')
+        (root / 'demo-scorm.zip').write_bytes(b'existing')
+        with patch('scorm_dialog.filedialog.askopenfilename', return_value=str(root / 'demo.mp4')), \
+                patch('scorm_dialog.filedialog.asksaveasfilename', return_value=str(target)) as save, \
+                patch('scorm_dialog.messagebox.showinfo') as success, \
+                patch('scorm_dialog.messagebox.showerror') as failure:
+            top.mp4.invoke()
+            self.assertEqual(top.threshold.get(), '80%')
+            self.assertEqual(top.name.get(), 'demo')
+            tk.Misc.focus_force(top.threshold)
+            app.update()
+            top.threshold.event_generate('<Down>')
+            self.assertEqual(top.threshold.get(), '90%')
+            top.export_button.invoke()
+            deadline = time.monotonic() + 8
+            while top.job and time.monotonic() < deadline:
+                app.update()
+                time.sleep(.02)
+            failure.assert_not_called()
+            success.assert_called_once()
+            self.assertEqual(save.call_args.kwargs['initialfile'], 'demo-scorm-2.zip')
+            self.assertEqual((root / 'demo-scorm.zip').read_bytes(), b'existing')
+            with ZipFile(target) as archive:
+                self.assertIn(b'"scormThreshold": 90', archive.read('player-config.js'))
 
     def test_opencam_opened_from_homepage_stays_above_home_without_global_topmost(self):
         # Break caught: closing the source picker restores the homepage over
@@ -834,6 +978,11 @@ class DesktopUI(unittest.TestCase):
                 app.btn_toggle_adv.invoke()
                 self.root.update()
                 first = app.chk_word_ts
+                for field in (app.combo_threads, app.combo_clean_punc, app.combo_batch_size):
+                    self.assertNotEqual(field.cget('fg_color'), app.adv_settings_frame.cget('fg_color'))
+                    self.assertLessEqual(field.winfo_rootx() + field.winfo_width(),
+                                         canvas.winfo_rootx() + canvas.winfo_width())
+                self.assertLessEqual(abs(app.label_clean_punc.winfo_rootx() - app.chk_vad.winfo_rootx()), 3)
                 self.assertGreaterEqual(first.winfo_rooty(), canvas.winfo_rooty())
                 self.assertLessEqual(first.winfo_rooty() + first.winfo_height(),
                                      canvas.winfo_rooty() + canvas.winfo_height())

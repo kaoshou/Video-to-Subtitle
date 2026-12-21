@@ -79,8 +79,7 @@ def project_for_asset(state, asset, generation=None):
     return current
 
 
-def build_project(state, asset, job, media, workspace, subtitles, cancelled):
-    """Create a new native package privately; never modify the user's project."""
+def _project_resources(state, asset, job, subtitles, cancelled):
     arguments = job['arguments']
     project = project_for_asset(state, asset, job['generation'])
     kind = project['type']
@@ -104,6 +103,32 @@ def build_project(state, asset, job, media, workspace, subtitles, cancelled):
                 if language in selected:
                     continue
             resources[name] = raw
+    return kind, resources
+
+
+def scorm_course(state, asset, job, media, subtitles, cancelled):
+    """Resolve only the authorized resource snapshot and explicit, private tracks."""
+    from dataclasses import replace
+    from scorm_export import course_from
+    try:
+        if job['arguments']['player_type'] == 'evercam':
+            _, resources = _project_resources(state, asset, job, subtitles, cancelled)
+            with SafeDirectory(media.parent) as directory:
+                for name, data in resources.items():
+                    if name == 'config.js' or SUBTITLE_NAME.fullmatch(name):
+                        directory.write_bytes(name, data, exclusive=True)
+            course = course_from(media.parent)
+        else:
+            course = course_from(media)
+        return replace(course, tracks=tuple(subtitles) + course.tracks)
+    except (ValueError, UnicodeError) as error:
+        raise MCPError('INVALID_PROJECT', 'SCORM requires static EverCam chapter data or an MP4.') from error
+
+
+def build_project(state, asset, job, media, workspace, subtitles, cancelled):
+    """Create a new native package privately; never modify the user's project."""
+    arguments = job['arguments']
+    kind, resources = _project_resources(state, asset, job, subtitles, cancelled)
     with StagedDirectory(workspace) as stage:
         with SafeDirectory(media.parent) as source, source.open_read(media.name) as stream:
             from web_export import probe_video_stream

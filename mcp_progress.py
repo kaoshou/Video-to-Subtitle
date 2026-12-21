@@ -33,6 +33,9 @@ class ProgressEmitter:
         self.callback(dict(event))
 
     def stage(self, name, detail=''):
+        # MLX may update the desktop ETA without changing the active stage.
+        if self.current and self.current['stage'] == name:
+            return
         self.emit({'stage': name, 'fraction': None})
 
     def progress(self, fraction):

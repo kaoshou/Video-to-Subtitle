@@ -397,8 +397,13 @@ class ReviewProgressGUI(unittest.TestCase):
         worker = threading.Thread(target=lambda: app.queue_stage(token, 'recognition', 'MLX'))
         worker.start(); worker.join(timeout=2)
         self.assertFalse(worker.is_alive())
+        app.queue_stage(token, 'progress', .315)
+        app.queue_stage(token, 'recognition', 'MLX 已處理 00:38 / 02:00 · 預估剩餘 00:12')
+        app.queue_stage(token, 'progress', .32)
         with patch.object(self.desktop.time, 'monotonic', return_value=103.):
             app._poll_stage_tracking(token)
+        self.assertEqual(app.progress_label.cget('text'), '32.0%')
+        self.assertIn('預估剩餘', app.stage_label.cget('text'))
         with patch.object(self.desktop.time, 'monotonic', return_value=108.):
             app._poll_stage_tracking(token)
         self.assertIn('00:05', app.stage_label.cget('text'))

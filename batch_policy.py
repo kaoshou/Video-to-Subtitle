@@ -80,7 +80,22 @@ def probe_resources(device: str) -> ResourceSnapshot:
     return ResourceSnapshot(ram, total, cores, free, gpu_total, '; '.join(notes))
 
 
+def mlx_limit(model_size, resources):
+    # Probe after the MLX model is resident. Leave room for audio and macOS.
+    # The CPU int8 preference does not apply to Apple's float16 decoder.
+    if not _memory_valid(resources.ram_available, resources.ram_total):
+        return None
+    available = resources.ram_available - 2 * GiB
+    unit = {'tiny': 256, 'base': 256, 'small': 384, 'medium': 512,
+            'large-v3-turbo': 512}.get(model_size, 768) * MiB
+    return next((n for n in (8, 4, 2) if n * unit <= available), None)
+
+
 def choose_batch(model_size: str, device: str, compute_type: str, resources: ResourceSnapshot) -> BatchDecision:
+    if device in ('mlx', 'mps'):
+        limit = mlx_limit(model_size, resources)
+        size = min(limit, 4 if resources.ram_total >= 24 * GiB else 2) if limit else None
+        return BatchDecision(size, 'MLX unified memory estimate')
     if device not in ('cpu', 'cuda'):
         return BatchDecision(None, 'Native backend; batch size control unavailable')
     # Fixed host reserve: 2 GiB system + 1 GiB audio preparation. Using
@@ -126,6 +141,7 @@ def decision_summary(value):
     result = {'requested_mode': value['requested_mode'], 'effective_size': size, 'reason': reason}
     if 'rationale' in value:
         allowed_rationale = (
+            'MLX unified memory estimate',
             'Native backend; batch size control unavailable',
             'Measured RAM pressure; standard inference',
             'Missing/invalid RAM or physical cores; conservative estimate 2',

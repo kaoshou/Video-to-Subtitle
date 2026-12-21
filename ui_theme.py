@@ -52,6 +52,58 @@ def secondary_button_style():
                 border_width=1, border_color=BORDER, corner_radius=8)
 
 
+def keyboard_choices(control, changed=None):
+    """Use the CTk frame as one tab stop for a segmented control or option menu."""
+    import tkinter as tk
+    tk.Frame.configure(control, takefocus=1)
+    background = control.cget('fg_color')
+
+    def move(event):
+        if control.cget('state') == 'normal':
+            options = control.cget('values')
+            index = options.index(control.get()) + (1 if event.keysym in ('Right', 'Down') else -1)
+            value = options[max(0, min(index, len(options) - 1))]
+            control.set(value)
+            if changed:
+                changed(value)
+        return 'break'
+
+    def open_menu(event):
+        if control.cget('state') == 'normal':
+            control._open_dropdown_menu()
+        return 'break'
+
+    tk.Misc.bind(control, '<FocusIn>', lambda event: control.configure(fg_color=BORDER))
+    tk.Misc.bind(control, '<FocusOut>', lambda event: control.configure(fg_color=background))
+    for key in ('Up', 'Down', 'Left', 'Right'):
+        tk.Misc.bind(control, f'<{key}>', move)
+    if hasattr(control, '_open_dropdown_menu'):
+        for key in ('space', 'Return'):
+            tk.Misc.bind(control, f'<{key}>', open_menu)
+
+
+def keyboard_button(button):
+    """CTkButton normally forwards bindings to mouse-only child surfaces."""
+    import tkinter as tk
+    tk.Frame.configure(button, takefocus=1)
+    original = button.cget('border_color'), button.cget('border_width')
+
+    def activate(event):
+        button.invoke()
+        return 'break'
+
+    def highlight(event):
+        button.configure(border_color=('#123B70', '#C3E3FF'), border_width=2)
+
+    def restore(event):
+        button.configure(border_color=original[0], border_width=original[1])
+
+    tk.Misc.bind(button, '<Return>', activate)
+    tk.Misc.bind(button, '<space>', activate)
+    tk.Misc.bind(button, '<FocusIn>', highlight)
+    tk.Misc.bind(button, '<FocusOut>', restore)
+
+
 class HoverHint:
     """A short, delayed hint for pointer and keyboard focus."""
     def __init__(self, widget, text):

@@ -169,7 +169,7 @@ def get_version():
     except Exception as e:
         print(f"DEBUG: Failed to load version from pyproject.toml: {e}")
     
-    return "2.11.0" # Fallback
+    return "2.12.0" # Fallback
 
 # --- 設定外觀 ---
 ctk.set_appearance_mode("System")  # Modes: "System" (standard), "Dark", "Light"
@@ -2850,7 +2850,9 @@ class App(BaseClass):
         self.cpu_threads_var = ctk.StringVar(value="4")
         self.vad_filter_var = ctk.BooleanVar(value=True)
         self.batch_acceleration_var = ctk.BooleanVar(value=True)
+        self.mlx_batch_var = ctk.BooleanVar(value=False)
         self.batch_size_var = ctk.StringVar(value="auto")
+        self.mlx_batch_size_var = ctk.StringVar(value="auto")
         
         self.clean_punc_mapping = {
             "none": "保留標點 (none)",
@@ -2872,7 +2874,8 @@ class App(BaseClass):
 
         # 建構 UI
         self.create_widgets()
-        tk.Misc.bind(self, '<Configure>', self._resize_message_area, add='+')
+        for area in (self.main_frame, self.settings_frame, self.progress_frame):
+            tk.Misc.bind(area, '<Configure>', self._resize_message_area, add='+')
         self.setup_dnd()
         
         # 視窗關閉攔截 (保護背景下載與轉錄安全結束，避免損毀快取)
@@ -3230,7 +3233,7 @@ class App(BaseClass):
         self.adv_settings_frame = ctk.CTkFrame(self.settings_frame, fg_color=SURFACE, corner_radius=8,
                                             border_width=1, border_color=BORDER)
         self.adv_settings_frame.grid_remove() # 預設隱藏
-        self.adv_settings_frame.grid_columnconfigure((0, 1), weight=1)
+        self.adv_settings_frame.grid_columnconfigure((0, 1), weight=1, uniform='advanced')
         
         # Checkboxes: two columns retain readable labels at high DPI.
         self.chk_word_ts = ctk.CTkCheckBox(self.adv_settings_frame, text="精準時間軸 (Word Timestamps)", variable=self.word_timestamps_var,
@@ -3251,59 +3254,61 @@ class App(BaseClass):
         
         # Parameters: separate machine/punctuation and sentence controls.
         self.chars_frame = ctk.CTkFrame(self.adv_settings_frame, fg_color="transparent")
-        self.chars_frame.grid(row=2, column=0, columnspan=2, padx=12, pady=(2, 6), sticky="ew")
+        self.chars_frame.grid(row=2, column=0, padx=(12, 4), pady=(1, 3), sticky="ew")
+        format_frame = ctk.CTkFrame(self.adv_settings_frame, fg_color="transparent")
+        format_frame.grid(row=2, column=1, padx=(4, 12), pady=(1, 3), sticky="ew")
+        menu_style = dict(fg_color=CARD, button_color=CARD, button_hover_color=BORDER)
 
-        self.label_threads = ctk.CTkLabel(self.chars_frame, text="CPU 執行緒:", font=ui_font(size=12))
+        self.label_threads = ctk.CTkLabel(self.chars_frame, text="CPU 執行緒", font=ui_font(size=12))
         self.label_threads.grid(row=0, column=0, sticky="w", padx=(0, 4), pady=3)
-        
+
         self.combo_threads = ctk.CTkOptionMenu(self.chars_frame, variable=self.cpu_threads_var,
-                                               values=["1", "2", "4", "8", "16"], width=65, height=24, font=ui_font(size=11))
+                                               values=["1", "2", "4", "8", "16"], width=90, height=26, font=ui_font(size=12), **menu_style)
         self.combo_threads.grid(row=0, column=1, sticky="w", padx=(0, 12), pady=3)
 
-        self.label_clean_punc = ctk.CTkLabel(self.chars_frame, text="標點處理:", font=ui_font(size=12))
-        self.label_clean_punc.grid(row=0, column=2, sticky="w", padx=(0, 4), pady=3)
-        
-        clean_punc_values = list(self.clean_punc_mapping.values())
-        self.combo_clean_punc = ctk.CTkOptionMenu(self.chars_frame, variable=self.clean_punc_var,
-                                                  values=clean_punc_values, width=105, height=24, font=ui_font(size=11))
-        self.combo_clean_punc.grid(row=0, column=3, columnspan=3, sticky="w", pady=3)
+        self.label_clean_punc = ctk.CTkLabel(format_frame, text="標點處理", font=ui_font(size=12))
+        self.label_clean_punc.grid(row=0, column=0, sticky="w", padx=(0, 8), pady=3)
 
-        self.label_max_chars = ctk.CTkLabel(self.chars_frame, text="斷句策略:", font=ui_font(size=12))
+        clean_punc_values = list(self.clean_punc_mapping.values())
+        self.combo_clean_punc = ctk.CTkOptionMenu(format_frame, variable=self.clean_punc_var,
+                                                  values=clean_punc_values, width=146, height=26, font=ui_font(size=12), **menu_style)
+        self.combo_clean_punc.grid(row=0, column=1, columnspan=2, sticky="w", pady=3)
+
+        self.label_max_chars = ctk.CTkLabel(self.chars_frame, text="斷句策略", font=ui_font(size=12))
         self.label_max_chars.grid(row=1, column=0, sticky="w", padx=(0, 4), pady=3)
-        
-        self.label_strategy_desc = ctk.CTkLabel(self.chars_frame, text="自然語意與停頓 (預設)", font=ui_font(size=12, weight="bold"))
-        self.label_strategy_desc.grid(row=1, column=1, columnspan=2, sticky="w", padx=(0, 10), pady=3)
-        
-        self.label_limit = ctk.CTkLabel(self.chars_frame, text="防溢上限:", font=ui_font(size=12))
-        self.label_limit.grid(row=1, column=3, sticky="w", padx=(0, 4), pady=3)
-        
-        self.entry_max_chars = ctk.CTkEntry(self.chars_frame, textvariable=self.max_chars_var, width=42, height=24, font=ui_font(size=12))
-        self.entry_max_chars.grid(row=1, column=4, sticky="w", padx=(0, 4), pady=3)
-        
-        self.label_chars_hint = ctk.CTkLabel(self.chars_frame, text="字", font=ui_font(size=11), text_color=MUTED)
-        self.label_chars_hint.grid(row=1, column=5, sticky="w", pady=3)
+
+        self.label_strategy_desc = ctk.CTkLabel(self.chars_frame, text="自然語意與停頓", font=ui_font(size=12, weight="bold"))
+        self.label_strategy_desc.grid(row=1, column=1, sticky="w", padx=(0, 10), pady=3)
+
+        self.label_limit = ctk.CTkLabel(format_frame, text="防溢上限", font=ui_font(size=12))
+        self.label_limit.grid(row=1, column=0, sticky="w", padx=(0, 8), pady=3)
+
+        self.entry_max_chars = ctk.CTkEntry(format_frame, textvariable=self.max_chars_var, width=64, height=26, font=ui_font(size=12))
+        self.entry_max_chars.grid(row=1, column=1, sticky="w", padx=(0, 4), pady=3)
+
+        self.label_chars_hint = ctk.CTkLabel(format_frame, text="字", font=ui_font(size=11), text_color=MUTED)
+        self.label_chars_hint.grid(row=1, column=2, sticky="w", pady=3)
 
         self.batch_frame = ctk.CTkFrame(self.adv_settings_frame, fg_color="transparent")
-        self.batch_frame.grid(row=3, column=0, columnspan=2, sticky="ew", padx=12, pady=(4, 8))
-        self.batch_frame.grid_columnconfigure(0, weight=1)
+        self.batch_frame.grid(row=3, column=0, columnspan=2, sticky="ew", padx=12, pady=(2, 6))
+        self.batch_frame.grid_columnconfigure(3, weight=1)
         self.chk_batch = ctk.CTkCheckBox(self.batch_frame, text="批次加速（試用）",
                                         variable=self.batch_acceleration_var, command=self.update_batch_controls,
                                         font=ui_font(size=12), checkbox_width=18, checkbox_height=18)
         self.chk_batch.grid(row=0, column=0, sticky="w")
         ctk.CTkLabel(self.batch_frame, text="批次大小", font=ui_font(size=12)).grid(row=0, column=1, padx=(8, 6))
-        self.batch_size_display_var = ctk.StringVar(value=
-            '自動（建議）' if self.batch_size_var.get() == 'auto' else self.batch_size_var.get())
-        self.batch_size_var.trace_add('write', lambda *_: self.batch_size_display_var.set(
-            '自動（建議）' if self.batch_size_var.get() == 'auto' else self.batch_size_var.get()))
+        self.batch_size_display_var = ctk.StringVar()
         self.combo_batch_size = ctk.CTkOptionMenu(self.batch_frame, variable=self.batch_size_display_var,
-                                                command=lambda value: self.batch_size_var.set('auto' if value == '自動（建議）' else value),
+                                                command=lambda value: self.batch_size_setting().set('auto' if value == '自動（建議）' else value),
                                                 values=["自動（建議）", "2", "4", "8", "16", "32"], width=125, height=28,
-                                                font=ui_font(size=12), state="disabled")
+                                                font=ui_font(size=12), state="disabled", **menu_style)
         self.combo_batch_size.grid(row=0, column=2, sticky="e")
-        self.batch_hint = ctk.CTkLabel(self.batch_frame, text="", font=ui_font(size=11),
+        self.batch_hint = ctk.CTkLabel(self.batch_frame, text="", height=20, font=ui_font(size=12),
                                       text_color=MUTED, anchor="w", justify="left", wraplength=410)
-        self.batch_hint.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(4, 0))
-        for variable in (self.batch_acceleration_var, self.device_var, self.vad_filter_var):
+        self.batch_hint.grid(row=1, column=0, columnspan=4, sticky="ew", pady=(2, 0))
+        wrap_to_width(self.batch_hint)
+        for variable in (self.batch_acceleration_var, self.mlx_batch_var, self.device_var,
+                         self.vad_filter_var, self.batch_size_var, self.mlx_batch_size_var):
             variable.trace_add('write', lambda *_: self.update_batch_controls())
         self.update_batch_controls()
 
@@ -3389,11 +3394,14 @@ class App(BaseClass):
         self.refresh_model_menu()
 
     def _resize_message_area(self, event):
-        if event.widget != self:
-            return
-        # Keep the extra two log lines at normal sizes; leave enough settings
-        # space when a small display or window limits the available height.
-        height = 60 if self.winfo_height() / self._get_window_scaling() < 640 else 96
+        # Keep settings scrollable on short screens. On taller screens only
+        # reserve their natural content height, giving surplus space to logs.
+        minimum = 60 if self.winfo_height() / self._get_window_scaling() < 640 else 96
+        canvas = self.settings_frame._parent_canvas
+        fixed = (self.main_frame.winfo_reqheight() - self.log_textbox.winfo_reqheight()
+                 - canvas.winfo_reqheight())
+        available = self.main_frame.winfo_height() - fixed - self.settings_frame.winfo_reqheight()
+        height = max(minimum, int(available / self.log_textbox._get_widget_scaling()))
         if self.log_textbox.cget('height') != height:
             self.log_textbox.configure(height=height)
 
@@ -3958,25 +3966,39 @@ class App(BaseClass):
             import subprocess
             subprocess.Popen(["xdg-open", path])
 
-    def selected_batch_size(self):
-        value = self.batch_size_var.get()
+    def batch_size_setting(self, device=None):
+        return self.mlx_batch_size_var if (device or self.device_var.get()) in ('mlx', 'mps') else self.batch_size_var
+
+    def selected_batch_size(self, device=None):
+        value = self.batch_size_setting(device).get()
         return 'auto' if value == 'auto' else int(value)
 
     def update_batch_controls(self):
         """Only editable when enabled and actually supported by this backend."""
-        enabled = self.batch_acceleration_var.get()
         mlx = self.device_var.get() in ('mlx', 'mps')
+        variable = self.mlx_batch_var if mlx else self.batch_acceleration_var
+        enabled = variable.get()
         vad = self.vad_filter_var.get()
-        self.chk_batch.configure(state='disabled' if mlx else 'normal')
-        self.combo_batch_size.configure(state='normal' if enabled and not mlx and vad else 'disabled')
-        if mlx:
-            hint = 'MLX 使用原生 Apple 加速，目前不支援批次大小；不額外並行載入模型。'
+        if self.chk_batch.cget('variable') is not variable:
+            self.chk_batch.configure(variable=variable)
+        choices = ['自動（建議）', '2', '4', '8']
+        if not mlx:
+            choices.extend(['16', '32'])
+        value = self.batch_size_setting().get()
+        self.batch_size_display_var.set('自動（建議）' if value == 'auto' else value)
+        self.combo_batch_size.configure(values=choices, state='normal' if enabled and vad else 'disabled')
+        if mlx and not enabled:
+            hint = 'MLX 預設使用原生辨識。可勾選試用語音分段，速度與斷句會依教材而異。'
         elif not enabled:
-            hint = '啟用後可調整；較大的批次需要更多記憶體，速度依設備而異。'
+            hint = '啟用後可調整批次大小。批次越大，需要的記憶體越多。'
         elif not vad:
-            hint = 'VAD 已關閉，本次使用標準推論；開啟 VAD 後可使用批次加速。'
+            hint = '目前使用標準辨識。請先開啟語音活動偵測（VAD）才能使用批次加速。'
+        elif value != 'auto':
+            hint = f'每批最多 {value} 段。若記憶體不足，請減少批次大小或改用自動。'
+        elif mlx:
+            hint = 'MLX 依停頓與記憶體自動選擇。短片或連續講課優先使用原生辨識。'
         else:
-            hint = '自動於開始辨識時依可用資源決定，實際大小見日誌；記憶體不足會縮小或回到標準推論。'
+            hint = '依可用記憶體自動調整批次大小。可在下方訊息查看實際使用的設定。'
         self.batch_hint.configure(text=hint)
 
     def load_settings(self):
@@ -3995,6 +4017,9 @@ class App(BaseClass):
             if "zh_tw" in config: self.zh_tw_var.set(config["zh_tw"])
             if "translate_en" in config: self.translate_en_var.set(config["translate_en"])
             self.batch_acceleration_var.set(config.get('batch_acceleration', True) is True)
+            self.mlx_batch_var.set(config.get('mlx_batch_acceleration') is True)
+            mlx_size = config.get('mlx_batch_size')
+            self.mlx_batch_size_var.set(str(mlx_size) if type(mlx_size) is int and mlx_size in (2,4,8) else 'auto')
             saved_size = config.get('batch_size', 'auto')
             self.batch_size_var.set(str(saved_size) if type(saved_size) is int and saved_size in (2,4,8,16,32) else 'auto')
             saved_threads = str(config.get('cpu_threads', '4'))
@@ -4036,7 +4061,9 @@ class App(BaseClass):
             "zh_tw": self.zh_tw_var.get(),
             "translate_en": self.translate_en_var.get(),
             "batch_acceleration": self.batch_acceleration_var.get(),
-            "batch_size": self.selected_batch_size(),
+            "mlx_batch_acceleration": self.mlx_batch_var.get(),
+            "batch_size": self.selected_batch_size('cpu'),
+            "mlx_batch_size": self.selected_batch_size('mlx'),
             "cpu_threads": self.cpu_threads_var.get(),
             "max_chars": self.max_chars_var.get(),
             "hotwords": self.hotwords_var.get(),
@@ -4377,12 +4404,16 @@ class App(BaseClass):
             self.after_cancel(self._stage_tick)
             self._stage_tick = None
         now = time.monotonic()
+        progress = None
         while True:
             try:
                 event_token, stage, detail = self._stage_events.get_nowait()
             except queue.Empty:
                 break
             if event_token != token:
+                continue
+            if stage == 'progress':
+                progress = detail
                 continue
             if stage == 'review':
                 path, evidence = detail
@@ -4396,9 +4427,14 @@ class App(BaseClass):
                 self._stage_changed = now
                 self._stage_name = stage
                 if self._stage_active and stage in ('model', 'audio', 'recognition', 'retry'):
+                    progress = None
                     self.progressbar.start()
                     self.progress_label.configure(text='處理中')
             self._stage_detail = detail
+        if progress is not None and (self._stage_active or self._stage_name == 'complete'):
+            self.progressbar.stop()
+            self.progressbar.set(progress)
+            self.progress_label.configure(text=f'{progress * 100:.1f}%')
         labels = {'model': '模型準備', 'audio': '音訊準備', 'recognition': '語音辨識／串流整理',
                   'output': '字幕整理與儲存', 'retry': '調整設定並重試', 'complete': '已完成',
                   'cancelled': '已取消', 'failed': '處理失敗'}
@@ -4413,26 +4449,6 @@ class App(BaseClass):
             self._stage_tick = self.after(250, lambda: self._poll_stage_tracking(token))
         else:
             self.progressbar.stop()
-
-    def update_progress(self, value, token=None):
-        # Value is float between 0.0 and 1.0
-        def _update():
-            try:
-                if token is not None and (token != self._stage_token or not self._stage_active):
-                    return
-                pct = max(0.0, min(100.0, float(value) * 100.0))
-                if hasattr(self, 'progressbar') and self.progressbar.winfo_exists():
-                    if hasattr(self.progressbar, 'stop'):
-                        self.progressbar.stop()
-                    self.progressbar.set(value)
-                if hasattr(self, 'progress_label') and self.progress_label.winfo_exists():
-                    self.progress_label.configure(text=f"{pct:.1f}%")
-            except Exception:
-                pass
-        try:
-            self.after(0, _update)
-        except Exception:
-            pass
 
     def browse_file(self):
         try:
@@ -4745,7 +4761,7 @@ class App(BaseClass):
                     result = self.transcriber.run(
                         file_path, 
                         log_callback=self.log,
-                        progress_callback=lambda value: self.update_progress(value, stage_token),
+                        progress_callback=lambda value: self.queue_stage(stage_token, 'progress', value),
                         stage_callback=lambda stage, detail='': self.queue_stage(stage_token, stage, detail),
                         review_callback=lambda path, evidence: self.queue_stage(stage_token, 'review', (path, evidence)),
                         cancel_check_callback=check_cancel,
@@ -4760,8 +4776,9 @@ class App(BaseClass):
                         spacing=spacing,
                         case_correction=case_corr,
                         vad_filter=vad_filter,
-                        batch_acceleration=self.batch_acceleration_var.get(),
-                        batch_size=self.selected_batch_size()
+                        batch_acceleration=(self.mlx_batch_var if device in ('mlx', 'mps')
+                                            else self.batch_acceleration_var).get(),
+                        batch_size=self.selected_batch_size(device)
                     )
                     
                     if result:
@@ -4902,31 +4919,64 @@ class App(BaseClass):
         return OpenCamSubtitleDialog(self, folder=folder, subtitles=subtitles)
 
     def open_web_player(self):
+        from ui_theme import keyboard_button
         choice = create_smooth_toplevel(self)
         choice.title('網頁播放器')
-        ctk.CTkLabel(choice, text='選擇網頁來源', font=ui_font(size=18, weight='bold')).pack(pady=18)
+        choice.bind('<Escape>', lambda event: choice.destroy())
+        ctk.CTkLabel(choice, text='建立網頁播放器', anchor='w',
+                     font=ui_font(size=21, weight='bold')).pack(fill='x', padx=24, pady=(18, 12))
+
         def open_mode(mode):
             choice.destroy()
             if mode == 'standalone':
                 WebExportDialog(self, app_version=get_version())
+            elif mode == 'scorm':
+                from scorm_dialog import ScormDialog
+                ScormDialog(self)
+            elif mode == 'batch':
+                from web_export_batch_dialog import BatchExportDialog
+                BatchExportDialog(self, self.file_list, app_version=get_version())
             elif mode == 'opencam':
                 self.open_opencam_tool()
             else:
                 self.open_evercam_tool()
-        for mode, title, hint in (
-            ('standalone', '一般影片＋字幕', 'MP4 搭配同名字幕，建立含逐字稿搜尋的網頁。'),
-            ('evercam', 'EverCam 課程轉換', '整合原有章節、影片與字幕，更新課程播放器。'),
-            ('opencam', 'OpenCam 置入字幕', '保留影片與章節，備份後加入單語或多語字幕。'),
+        for mode, badge, title, hint in (
+            ('standalone', 'MP4', '一般影片＋字幕', '自動配對同名字幕，建立可搜尋逐字稿的網頁。'),
+            ('evercam', 'EC', 'EverCam 課程轉換', '沿用課程章節，整合影片與多語字幕。'),
+            ('opencam', 'OC', 'OpenCam 置入字幕', '備份原有播放器，再將字幕加入錄影專案。'),
+            ('scorm', 'ZIP', 'Moodle 教材包（SCORM 1.2）', '打包 MP4 或 EverCam，讓平台記錄時間與進度。'),
+            ('batch', '多檔', '批次匯出教材', '一次為多支影片建立 HTML 網頁、SCORM 教材包或兩者。'),
         ):
             card = ctk.CTkFrame(choice, fg_color=CARD, border_width=1, border_color=BORDER)
-            card.pack(fill='x', padx=24, pady=(0, 10))
-            ctk.CTkButton(card, text=title, height=34, anchor='w',
-                          command=lambda selected=mode: open_mode(selected),
-                          **secondary_button_style()).pack(fill='x', padx=12, pady=(10, 2))
-            label = ctk.CTkLabel(card, text=hint, anchor='w', justify='left', text_color=MUTED)
-            label.pack(fill='x', padx=14, pady=(0, 10))
-            wrap_to_width(label)
-        center_and_smooth_show(choice, self, 520, 410)
+            card.pack(fill='x', padx=22, pady=(0, 9))
+            card.columnconfigure(1, weight=1)
+            badge_label = ctk.CTkLabel(card, text=badge, width=46, height=40, corner_radius=10,
+                                       font=ui_font(size=12, weight='bold'),
+                                       fg_color=('#E4F4EF', '#204743') if mode == 'scorm' else SURFACE,
+                                       text_color=(('#126355', '#A6E8D5') if mode == 'scorm'
+                                                   else ('#205EA3', '#B8DAFF')))
+            badge_label.grid(row=0, column=0, rowspan=2, padx=(14, 12))
+            action = ctk.CTkButton(card, text=title, anchor='w', height=28,
+                                   font=ui_font(size=14, weight='bold'), border_spacing=0, corner_radius=2,
+                                   text_color=TEXT, fg_color=CARD, hover=False,
+                                   command=lambda selected=mode: open_mode(selected))
+            action.grid(row=0, column=1, sticky='ew', pady=(8, 0))
+            keyboard_button(action)
+            label = ctk.CTkLabel(card, text=hint, anchor='w', text_color=MUTED,
+                                 height=21, font=ui_font(size=12))
+            label.grid(row=1, column=1, sticky='ew', padx=(2, 0), pady=(0, 10))
+            arrow = ctk.CTkLabel(card, text='›', text_color=MUTED, width=20, font=ui_font(size=22))
+            arrow.grid(row=0, column=2, rowspan=2, padx=12)
+            for surface in (card, badge_label, label, arrow):
+                surface.configure(cursor='hand2')
+                surface.bind('<Button-1>', lambda event, b=action: b.invoke())
+            for surface in (card, badge_label, label, arrow, action):
+                surface.bind('<Enter>', lambda event, c=card: c.configure(border_color=ACCENT))
+                surface.bind('<Leave>', lambda event, c=card: c.configure(border_color=BORDER))
+        choice.update_idletasks()
+        height = round(choice.winfo_reqheight() / choice._get_window_scaling()) + 8
+        choice.minsize(480, height)
+        center_and_smooth_show(choice, self, 520, height)
 
     def export_completion_web(self, dialog, video, subtitle, language, button, status):
         """Keep progress/results in the modal list instead of opening a blocked sibling."""

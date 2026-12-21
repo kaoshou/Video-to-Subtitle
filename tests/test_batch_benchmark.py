@@ -123,6 +123,7 @@ class BatchBenchmark(unittest.TestCase):
         self.assertEqual(reported_mode('cuda', 4, ['批次推論：每批最多 2 段音訊。']), 'batched')
         self.assertEqual(reported_mode('cpu', None, []), 'standard')
         self.assertEqual(reported_mode('mlx', 4, []), 'mlx-native')
+        self.assertEqual(reported_mode('mlx', 4, [], {'effective_size':2}), 'mlx-batched')
 
 
 if __name__ == '__main__':

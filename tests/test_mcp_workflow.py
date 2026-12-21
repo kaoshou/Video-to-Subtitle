@@ -95,6 +95,7 @@ class ProgressTests(ServiceFixture):
         for value in (float('nan'), True, -1, 1.01, '0.5'):
             emitter.progress(value)
         emitter.progress(.5)
+        emitter.stage('recognition', 'MLX 已處理 01:00 / 02:00')
         for _ in range(1000):
             emitter.progress(.5)
         self.assertEqual(received, [{'stage': 'recognition', 'fraction': None},

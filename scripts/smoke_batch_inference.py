@@ -1,7 +1,7 @@
 """Opt-in real-model comparison; never uploads audio or changes model caches.
 
 Run with a synthetic/test audio file and a local model snapshot. CPU/CUDA compare
-standard and batched output; MLX checks native word times and batch fallback.
+standard and batched output. MLX also reports actual batch use and fallback.
 """
 import argparse
 import contextlib
@@ -17,8 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from transcriber import SubtitleTranscriber
 
 
-def reported_mode(device, requested_batch, logs):
+def reported_mode(device, requested_batch, logs, decision=None):
     if device == 'mlx':
+        if decision and decision.get('effective_size'):
+            return 'mlx-batched'
         return 'mlx-native'
     if requested_batch is None:
         return 'standard'
@@ -67,9 +69,10 @@ def main():
                 previous = item['end']
             if progress[-1] != 1:
                 raise AssertionError('Success was not reported after output')
-            actual_mode = reported_mode(args.device, batch, logs)
+            actual_mode = reported_mode(args.device, batch, logs, worker.last_batch_decision)
             rows.append(dict(requested_batch=batch, actual_mode=actual_mode, seconds=round(elapsed, 3),
-                             cues=len(segments), segments=segments, logs=logs))
+                             cues=len(segments), segments=segments, logs=logs,
+                             decision=worker.last_batch_decision, progress=progress))
             print(f'{args.device} requested_batch={batch}, mode={actual_mode}: {elapsed:.3f}s, {len(segments)} cues', flush=True)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(dict(device=args.device, force_zh_tw=args.force_zh_tw,

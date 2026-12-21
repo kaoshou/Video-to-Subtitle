@@ -34,6 +34,74 @@ class ProjectPlayers(ServiceFixture):
         self.assertEqual(result['state'], 'succeeded', result)
         return Path(result['result']['folder']), result['result']
 
+    def test_scorm_export_uses_selected_tracks_keeps_chapters_and_does_not_overwrite(self):
+        from zipfile import ZipFile
+        from mcp_jobs import job_card
+        (self.media / 'media.ja.srt').write_text(SRT, encoding='utf8')
+        item, track = self.project('evercam')
+        old = self.media / 'media-scorm.zip'
+        old.write_bytes(b'previous')
+        args = dict(asset_id=item['asset_id'], track_ids=[track], request_id='zip1',
+                    output_format='scorm12', completion_threshold=90, default_subtitle='ja')
+        # Only completed, explicitly selected languages can be the default.
+        with self.assertRaises(MCPError):
+            self.service.call('export_player', args)
+        args.update(default_subtitle='en', request_id='zip2')
+        try:
+            accepted = self.service.call('export_player', args)
+        except MCPError as error:
+            self.fail(str(error))
+        outcome = self.wait_job(accepted['job_id'])
+        self.assertEqual(outcome['state'], 'succeeded', outcome)
+        result = outcome['result']
+        self.assertEqual(Path(result['zip_path']), self.media / 'media-scorm-2.zip')
+        self.assertNotIn('index_path', result)
+        self.assertEqual(result['completion_threshold'], 90)
+        self.assertEqual(result['cue_counts'], {'en':2, 'ja':2, 'zh-TW':2})
+        with ZipFile(result['zip_path']) as z:
+            self.assertIsNone(z.testzip())
+            self.assertIn('imsmanifest.xml', z.namelist())
+            self.assertNotIn('config.js', z.namelist())
+            cfg = json.loads(z.read('player-config.js').decode().split('=',1)[1].strip().rstrip(';'))
+            self.assertEqual(cfg['scormThreshold'], 90)
+            self.assertEqual(cfg['index'][0]['title'], '第一章')
+            self.assertEqual(cfg['defaultSubtitle'], 'en')
+        self.assertEqual(old.read_bytes(),b'previous')
+        self.assertEqual(self.service.call('export_player', args), accepted)
+        card = job_card(self.state.get('jobs', accepted['job_id']))
+        self.assertIn('SCORM', card['kind'])
+        self.assertIn(result['zip_path'], '\n'.join(card['summary_lines']))
+        self.assertFalse(card['can_open'])
+
+    def test_scorm_publication_rechecks_input_and_removes_staging(self):
+        source = self.imported()
+        args = dict(asset_id=self.assets()['lesson.mp4'], track_ids=[source['track_id']],
+                    request_id='zip3', output_format='scorm12')
+        from zipfile import ZipFile
+        close = ZipFile.close
+        def replace_after_write(archive):
+            was_open = archive.fp is not None
+            close(archive)
+            if was_open:
+                (self.media/'lesson.mp4').write_bytes(b'changed')
+        with patch.object(ZipFile, 'close', replace_after_write):
+            try:
+                job = self.service.call('export_player', args)
+            except MCPError as error:
+                self.fail(str(error))
+            result = self.wait_job(job['job_id'])
+        self.assertEqual(result['error']['code'], 'SOURCE_CHANGED', result)
+        self.assertFalse(list(self.media.glob('*.zip')))
+        self.assertFalse(list(self.media.glob('.vts-*')))
+
+    def test_scorm_invalid_threshold_and_html_threshold_are_rejected(self):
+        source = self.imported()
+        for i, (fmt, threshold) in enumerate([('html', 80), ('scorm12',0), ('scorm12',101), ('scorm12',True)]):
+            with self.assertRaises(MCPError) as exc:
+                self.service.call('export_player', dict(asset_id=self.assets()['lesson.mp4'],
+                    track_ids=[source['track_id']], request_id=f'invalid-{i}', output_format=fmt,
+                    completion_threshold=threshold))
+            self.assertEqual(exc.exception.code, 'INVALID_ARGUMENT')
     def test_opencam_auto_export_preserves_chapters_existing_languages_and_source(self):
         other = dict(id='ja', language='ja', label='日本語', cues=[dict(start=0, end=.5, text='こんにちは')])
         item, track = self.project('opencam', dict(defaultTrackId='ja', tracks=[other]))

@@ -42,6 +42,9 @@ class BatchQualityGuard:
             raise BatchQualityError('批次結果缺少要求的單字時間對齊。')
         previous = segment.start
         for word in words:
+            if isinstance(word, dict):
+                from types import SimpleNamespace
+                word = SimpleNamespace(start=word.get('start', math.nan), end=word.get('end', math.nan))
             self._times(word.start, word.end)
             if (word.start < previous - self.tolerance
                     or word.start < segment.start - self.end_tolerance

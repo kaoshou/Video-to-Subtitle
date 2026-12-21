@@ -1,0 +1,59 @@
+.lesson-progress {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px 18px;
+    max-width: 50%;
+    color: var(--active);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+.lesson-coverage {
+    display: grid;
+    flex: 1 1 auto;
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 7px 20px;
+    min-width: min(196px, 100%);
+}
+.lesson-coverage > span:first-child { font-weight: 700; }
+.lesson-coverage [role="status"] { color: var(--ink); font-size: 13px; }
+.lesson-progress progress {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-width: 0;
+    height: 6px;
+    border: 0;
+    border-radius: 6px;
+    overflow: hidden;
+    appearance: none;
+    background: #c7dcdb;
+    accent-color: var(--active);
+}
+.lesson-progress progress::-webkit-progress-bar { background: #c7dcdb; }
+.lesson-progress progress::-webkit-progress-value { background: var(--active); }
+.lesson-progress progress::-moz-progress-bar { background: var(--active); }
+.lesson-progress button {
+    background: var(--active);
+    color: white;
+    padding: 7px 12px;
+    font: inherit;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    min-height: 40px;
+    cursor: pointer;
+}
+.lesson-progress button:hover { background: #104e50; }
+.lesson-progress button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+@media (max-width: 760px) {
+    .course-header { flex-wrap: wrap; }
+    .lesson-progress { flex-basis: 100%; max-width: 100%; justify-content: flex-start; font-size: 13px; }
+    .lesson-coverage { min-width: 150px; column-gap: 10px; }
+}
+@media (forced-colors: active) {
+    .lesson-progress progress { appearance: auto; }
+}

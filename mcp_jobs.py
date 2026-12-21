@@ -84,11 +84,15 @@ ERRORS = {'MODEL_DOWNLOAD_REQUIRED':'所選模型尚未備妥，請先到模型�
 def job_card(job):
     result = job.get('result', {})
     kind = '建立網頁播放器' if job.get('kind') == 'export' or result.get('index_path') else '產生字幕'
+    scorm = bool(result.get('zip_path')) or job.get('arguments', {}).get('output_format') == 'scorm12'
+    if scorm:
+        kind = '匯出 SCORM 1.2 教材'
     state = job.get('state', '')
     title = job.get('display_name') or (Path(result['source_path']).name if result.get('source_path') else kind)
     description = STAGES.get(job.get('stage'), '正在處理，請稍候。')
     if state == 'succeeded':
-        description = ('播放器已建立，可直接開啟觀看。' if result.get('index_path') else
+        description = ('教材包已建立，請直接將 ZIP 上傳至 Moodle。' if scorm else
+                       '播放器已建立，可直接開啟觀看。' if result.get('index_path') else
                        f"已產生 {result['cue_count']} 段字幕，可回到 AI 繼續翻譯或輸出網頁。" if 'cue_count' in result else
                        '工作已完成，可回到 AI 對話查看成果。')
     elif state == 'failed':
@@ -107,6 +111,8 @@ def job_card(job):
     technical = f"工作代碼：{job['id']}\n狀態代碼：{state} · {job.get('stage', '')}"
     if result.get('folder'):
         technical += '\n輸出位置：' + result['folder']
+    if result.get('zip_path'):
+        technical += '\n教材包：' + result['zip_path']
     if job.get('error'):
         technical += '\n' + job['error'].get('code', '') + ': ' + job['error'].get('message', '')[:1000]
     diagnostic = job.get('error', {}).get('diagnostic') or job.get('worker_diagnostic')
@@ -131,6 +137,8 @@ def job_card(job):
         timing_text = f'處理耗時：{minutes} 分 {seconds:02} 秒' if minutes else f'處理耗時：{seconds} 秒'
     summary_lines = []
     if state == 'succeeded':
+        if result.get('zip_path'):
+            summary_lines.extend([f"完成門檻：{result['completion_threshold']}%", '儲存位置：' + result['zip_path']])
         languages = result.get('languages') or ([result['language']] if result.get('language') else [])
         if languages:
             summary_lines.append('字幕語言：' + '、'.join(language_label(code) for code in languages))

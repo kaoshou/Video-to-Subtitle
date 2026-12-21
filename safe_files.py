@@ -231,6 +231,10 @@ class SafeDirectory:
             return stream.read()
 
     def write_bytes(self, name, data, exclusive=False, cancel_check=None):
+        self.write_stream(name, lambda stream: stream.write(data), exclusive=exclusive, cancel_check=cancel_check)
+
+    def write_stream(self, name, writer, *, exclusive=True, cancel_check=None, publication=None):
+        """Stream to the private file and publish only after writer returns successfully."""
         old = self.check_file(name)
         if exclusive and old is not None:
             raise FileExistsError(name)
@@ -248,7 +252,7 @@ class SafeDirectory:
                 fd = os.open('content', flags, 0o666, dir_fd=stage.fd) if stage.fd is not None else os.open(stage._path('content'), flags | os.O_BINARY, 0o666)
                 try:
                     with os.fdopen(fd, 'wb') as stream:
-                        stream.write(data)
+                        writer(stream)
                         stream.flush()
                         os.fsync(stream.fileno())
                         if old is not None and os.name != 'nt':
@@ -268,7 +272,10 @@ class SafeDirectory:
                             os.rename(stage._path('content'), self._path(name))
                         else:
                             os.replace(stage._path('content'), self._path(name))
-                    _retry_sharing_violation(publish_content)
+                    # For MCP, authorize and commit only the final rename, never
+                    # hold policy locks during the potentially large stream copy.
+                    with publication() if publication else contextlib.nullcontext():
+                        _retry_sharing_violation(publish_content)
                 except BaseException as error:
                     failure = error
                     raise
