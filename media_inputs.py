@@ -5,7 +5,7 @@ import evercam_integration as evercam
 import opencam_integration as opencam
 
 
-def collect_media_inputs(paths, extensions):
+def collect_media_inputs(paths, extensions, *, skip_players=False, cancelled=lambda: False):
     """Return ordered unique media and rejected explicit filenames.
 
     Project entry files can identify their directory. Folder scans skip links
@@ -15,10 +15,18 @@ def collect_media_inputs(paths, extensions):
     seen_files, seen_directories = set(), set()
     pending = [(os.fspath(path).strip().strip('"').strip("'"), True) for path in reversed(paths)]
     while pending:
+        if cancelled():
+            break
         path, explicit = pending.pop()
         if not path or not os.path.exists(path):
             continue
         path = os.path.abspath(path)
+        if skip_players:
+            if os.path.islink(path) or getattr(os.path, 'isjunction', lambda p: False)(path):
+                continue
+            if os.path.isdir(path) and (os.path.isfile(os.path.join(path, 'web-export.json')) or
+                                       os.path.isfile(os.path.join(path, 'player-config.js'))):
+                continue
         is_oc, oc_folder = opencam.detect_opencam_project(path)
         if is_oc:
             path = os.path.join(oc_folder, 'media.mp4')

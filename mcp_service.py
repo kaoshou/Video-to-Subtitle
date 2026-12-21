@@ -665,7 +665,7 @@ class Service:
     def _settings(self, settings):
         policy = self.state.policy().get('options', {})
         result = {'model': policy.get('model', DEFAULT_MODEL), 'device': policy.get('device', 'cpu'), **settings}
-        result.setdefault('batch_acceleration', True)
+        result.setdefault('batch_acceleration', result['device'] not in ('mlx', 'mps'))
         _validate({k: v for k, v in result.items() if k in _SETTINGS}, _schema(_SETTINGS))
         result.setdefault('batch_mode', 'manual' if 'batch_size' in result else 'auto')
         if result['batch_mode'] == 'auto' and 'batch_size' in result:
@@ -676,8 +676,6 @@ class Service:
         if cache:
             result['cache_dir'] = cache
         result['language'] = self._language(result.get('language', 'und'))
-        if result['device'] in ('mlx', 'mps'):
-            result['batch_acceleration'] = False
         return result
 
     def _admit(self, kind, asset_id, arguments):
@@ -755,20 +753,27 @@ class Service:
             tracks.append(track)
         return tracks
 
-    def _export_player(self, asset_id, track_ids, title=None, default_subtitle=None, player_type='auto'):
+    def _export_player(self, asset_id, track_ids, title=None, default_subtitle=None, player_type='auto',
+                       output_format='html', completion_threshold=None):
+        if completion_threshold is not None and output_format != 'scorm12':
+            raise MCPError('INVALID_ARGUMENT', 'A completion threshold requires output_format=scorm12.')
         asset = self._asset(asset_id)
         if Path(asset['relative']).suffix.lower() != '.mp4':
             raise MCPError('INVALID_ARGUMENT', 'Player export requires an MP4 asset.')
         project = project_for_asset(self.state, asset)
         selected = project['type'] if player_type == 'auto' else player_type
+        if output_format == 'scorm12' and selected == 'opencam':
+            raise MCPError('PROJECT_TYPE_MISMATCH', 'SCORM supports MP4 or EverCam. Use HTML to preserve OpenCam.')
         if selected != 'mp4' and selected != project['type']:
             raise MCPError('PROJECT_TYPE_MISMATCH', 'Requested player type does not match the detected project.')
         tracks = self._tracks(asset_id, track_ids)
-        default = default_subtitle or tracks[0]['language']
-        if default != 'off' and self._language(default) not in {t['language'] for t in tracks}:
+        default = 'off' if default_subtitle == 'off' else self._language(default_subtitle or tracks[0]['language'])
+        if default != 'off' and default not in {t['language'] for t in tracks}:
             raise MCPError('TRANSLATION_INCOMPLETE', 'Requested default language is not a complete selected track.')
         return self._admit('export', asset_id, {'track_ids': track_ids, 'title': title,
-                                               'default_subtitle': default, 'player_type': selected})
+                                               'default_subtitle': default, 'player_type': selected,
+                                               'output_format': output_format,
+                                               'completion_threshold': completion_threshold or 80})
 
     def _get_job(self, job_id):
         job = self.state.get('jobs', job_id)
@@ -1013,6 +1018,66 @@ class Service:
             read.close()
             process.close()
 
+    def _export_summary(self, job, tracks, inventory):
+        transcriptions = []
+        cue_counts = dict(inventory)
+        reviews = {language: review_summary(None) for language in inventory}
+        for track in tracks:
+            source = self.state.get('sources', track['source_id'])
+            self._source_authorized(source, job['generation'])
+            info = source.get('transcription')
+            if info is not None and info not in transcriptions:
+                transcriptions.append(info)
+            reviews[track['language']] = review_summary(track_review(track, source))
+        return dict(languages=list(inventory), cue_counts=cue_counts, review_by_language=reviews,
+                    unchecked_languages=[lang for lang, review in reviews.items()
+                                         if review.get('review_count') is None],
+                    transcriptions=transcriptions)
+
+    def _export_scorm(self, job, asset, media, subtitles, tracks, version, progress):
+        from mcp_projects import scorm_course
+        from scorm_export import write_course
+
+        args = job['arguments']
+        course = scorm_course(self.state, asset, job, media, subtitles, lambda: self._cancelled(job))
+        source = Path(asset['relative'])
+        relative = '' if source.parent == Path('.') else source.parent.as_posix()
+        title = args['title'] or (course.title if course.chapters is not None else source.stem)
+        threshold = args['completion_threshold']
+
+        @contextlib.contextmanager
+        def authorize(inventory):
+            self._update_job(job['id'], state='validating', stage='package')
+            self._tracks(job['asset_id'], args['track_ids'], job['generation'])
+            if self._asset_hash(asset, job['generation']) != version:
+                raise MCPError('SOURCE_CHANGED', 'Media changed during export publication.')
+            self._update_job(job['id'], state='publishing', stage='package')
+            with self._job_commit(job) as current:
+                project_for_asset(self.state, asset, job['generation'])
+                result = self._export_summary(job, tracks, inventory)
+                yield
+                current.update(state='succeeded', stage='complete', result=dict(
+                    result, player_type=args['player_type'], output_format='scorm12',
+                    completion_threshold=threshold, zip_path=str(Path(parent.path) / name),
+                    source_path=str(Path(parent.path) / source.name)))
+
+        with self.state.directory(asset['root_id'], relative, admitted_generation=job['generation']) as parent:
+            for i in range(1, 10001):
+                name = source.stem + '-scorm' + (f'-{i}' if i > 1 else '') + '.zip'
+                if parent.info(name) is not None:
+                    continue
+                try:
+                    write_course(course, parent, name, title=title, threshold=threshold,
+                                 progress=lambda done, size: progress.progress(done / size if size else 1.),
+                                 default_subtitle=args['default_subtitle'], publication=authorize,
+                                 cancelled=lambda: self._cancelled(job))
+                    return
+                except FileExistsError:
+                    continue
+                except ValueError as error:
+                    raise MCPError('INVALID_PROJECT', 'Check the MP4, course title and subtitle tracks.') from error
+            raise MCPError('OUTPUT_EXISTS', 'No fresh ZIP name is available.')
+
     def _export(self, job, asset, media, workspace, version):
         arguments = job['arguments']
         progress = self._job_progress(job)
@@ -1023,6 +1088,8 @@ class Service:
             name = 'media.' + track['language'] + '.srt'
             workspace.write_bytes(name, track['text'].encode('utf-8'), exclusive=True)
             subtitles.append(SubtitleSource(Path(workspace.path) / name, track['language']))
+        if arguments.get('output_format') == 'scorm12':
+            return self._export_scorm(job, asset, media, tuple(subtitles), tracks, version, progress)
         request = ExportRequest(media, tuple(subtitles),
                                 Metadata(arguments['title'] or Path(asset['relative']).stem),
                                 Path(workspace.path), 'package', arguments['default_subtitle'])
@@ -1076,16 +1143,7 @@ class Service:
                 validate_folder_name(base)
                 with self._job_commit(job) as current:
                     project_for_asset(self.state, asset, job['generation'])
-                    transcriptions = []
-                    cue_counts = dict(inventory)
-                    reviews = {language: review_summary(None) for language in inventory}
-                    for track in tracks:
-                        source = self.state.get('sources', track['source_id'])
-                        self._source_authorized(source, job['generation'])
-                        info = source.get('transcription')
-                        if info is not None and info not in transcriptions:
-                            transcriptions.append(info)
-                        reviews[track['language']] = review_summary(track_review(track, source))
+                    summary = self._export_summary(job, tracks, inventory)
                     # Attest the pinned package before its exclusive rename.
                     # On Windows the publisher retains DELETE access; reopening
                     # without delete sharing would conflict with our own lease.
@@ -1106,9 +1164,6 @@ class Service:
                     current.update(state='succeeded', stage='complete', result={
                         'folder': str(folder), 'index_path': str(folder / 'index.html'),
                         'player_type': player_type,
-                        'languages': list(inventory), 'cue_counts': cue_counts,
-                        'review_by_language': reviews,
-                        'unchecked_languages': [language for language, review in reviews.items() if review.get('review_count') is None],
-                        'transcriptions': transcriptions,
+                        **summary,
                         'source_path': str(Path(parent.path) / Path(asset['relative']).name)})
                     current['result_validation'] = validation

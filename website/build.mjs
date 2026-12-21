@@ -12,10 +12,13 @@ const requiredAssets = [
   ['screenshot_editor.png', 'screenshot_editor.png'],
   ['screenshot_models.png', 'screenshot_models.png'],
   ['screenshot_advanced.png', 'screenshot_advanced.png'],
+  ['screenshot_batch.png', 'screenshot_batch.png'],
+  ['screenshot_scorm.png', 'screenshot_scorm.png'],
   ['screenshot_mcp_connect.png', 'screenshot_mcp_connect.png'],
   ['screenshot_mcp_jobs.png', 'screenshot_mcp_jobs.png'],
   ['screenshot_mcp_advanced.png', 'screenshot_mcp_advanced.png'],
   ['docs/images/player-mobile.png', 'player-mobile.png'],
+  ['docs/images/player-scorm.png', 'player-scorm.png'],
   ['docs/images/player-caption-settings.png', 'player-caption-settings.png'],
   ['docs/images/batch-flow.svg', 'batch-flow.svg']
 ];

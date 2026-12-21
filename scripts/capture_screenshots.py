@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -82,7 +83,8 @@ def main():
             assert window.winfo_viewable(), f'{name}: window is not visible'
             x, y = window.winfo_rootx(), window.winfo_rooty()
             width, height = window.winfo_width(), window.winfo_height()
-            assert width >= 600 and height >= 500, f'{name}: unexpected size'
+            min_width, min_height = (520, 340) if name == 'screenshot_scorm.png' else (600, 500)
+            assert width >= min_width and height >= min_height, f'{name}: unexpected size'
             assert x >= 0 and y >= 0 and x + width <= window.winfo_screenwidth() and y + height <= window.winfo_screenheight(), f'{name}: clipped window'
             screenshot = ImageGrab.grab(bbox=(x, y, x + width, y + height), xdisplay=os.environ['DISPLAY'])
             assert screenshot.entropy() > 1.0, f'{name}: blank capture'
@@ -103,6 +105,34 @@ def main():
             app.settings_frame._parent_canvas.yview_moveto(0)
             capture(app, 'screenshot_advanced.png')
             app.btn_toggle_adv.invoke()
+
+            from web_export_batch_dialog import BatchExportDialog
+            from scorm_dialog import ScormDialog
+            course = demo / '章節練習'
+            course.mkdir()
+            (course / 'config.js').write_text(
+                'var config={title:"章節練習",index:[{title:"選擇模型",time:0},{title:"校對字幕",time:8000}]};',
+                encoding='utf-8')
+            lesson = demo / '數位筆記.mp4'
+            for target in (lesson, course / 'media.mp4'):
+                shutil.copyfile(video, target)
+                shutil.copyfile(subtitle, target.with_suffix('.zh-TW.srt'))
+                target.with_suffix('.en.srt').write_text(
+                    '1\n00:00:00,000 --> 00:00:04,000\nWelcome to Video to Subtitle.\n\n'
+                    '2\n00:00:04,000 --> 00:00:08,000\nAdd a video and select a model and format.\n\n'
+                    '3\n00:00:08,000 --> 00:00:12,000\nCheck the text and timing.\n\n'
+                    '4\n00:00:12,000 --> 00:00:16,000\nThis is a demonstration.\n', encoding='utf-8')
+            batch = BatchExportDialog(app, [video, lesson, course / 'media.mp4'], app_version=version)
+            batch.formats.set('兩者都要')
+            batch.format_changed('兩者都要')
+            capture(batch, 'screenshot_batch.png')
+            batch.destroy()
+            settle()
+            package = ScormDialog(app)
+            package.load_source(course)
+            capture(package, 'screenshot_scorm.png')
+            package.destroy()
+            settle()
 
             # Hand-written signals demonstrate the real review UI; they are
             # fixture data, never presented as model recognition output.
@@ -140,8 +170,8 @@ def main():
                 capture(dialog.top, 'screenshot_mcp_connect.png')
                 state.put('jobs', 'demo-job', {'id': 'demo-job', 'asset_id': 'demo-video',
                     'kind': 'export', 'state': 'succeeded', 'stage': 'complete', 'elapsed_seconds': 71.9,
-                    'result': {'folder': '/示範教材/Python 程式設計入門-web',
-                        'index_path': '/示範教材/Python 程式設計入門-web/index.html',
+                    'result': {'zip_path': '/示範教材/Python 程式設計入門-scorm.zip',
+                        'output_format': 'scorm12', 'completion_threshold': 80,
                         'player_type': 'mp4', 'languages': ['zh-TW', 'en', 'ja'],
                         'cue_counts': {'zh-TW': 136, 'en': 136, 'ja': 136},
                         'transcriptions': [{'model': 'large-v3-turbo', 'device': 'cuda', 'backend': 'faster-whisper'}],

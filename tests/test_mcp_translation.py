@@ -24,6 +24,30 @@ class TranslationTests(ServiceFixture):
                 {'cue_id': c['cue_id'], 'text': 'Translated ' + c['text']} for c in batch['cues']],
             **extra})
 
+    def test_scorm_mp4_preserves_translations_and_selected_default_without_sidecars(self):
+        from zipfile import ZipFile
+        source = self.imported()
+        draft = self.prepare(source)
+        self.submit(draft)
+        french = self.service.call('finalize_translation', {
+            'draft_id':draft['draft_id'], 'request_id':'final-fr'})
+        (self.media/'lesson.es.srt').write_text('unrelated',encoding='utf8')
+        try:
+            job = self.service.call('export_player', dict(asset_id=self.assets()['lesson.mp4'],
+                track_ids=[source['track_id'], french['track_id']], request_id='scorm-fr',
+                output_format='scorm12', default_subtitle='fr', title='課程'))
+        except MCPError as error:
+            self.fail(str(error))
+        outcome = self.wait_job(job['job_id'])
+        self.assertEqual(outcome['state'], 'succeeded', outcome)
+        self.assertEqual(outcome['result']['cue_counts'], {'en':2,'fr':2})
+        with ZipFile(outcome['result']['zip_path']) as z:
+            cfg = json.loads(z.read('player-config.js').decode().split('=',1)[1].strip().rstrip(';'))
+            self.assertEqual(cfg['defaultSubtitle'],'fr')
+            self.assertEqual(cfg['scormThreshold'],80)
+            self.assertEqual(cfg['title'],'課程')
+            self.assertEqual(z.read('media.mp4'),(self.media/'lesson.mp4').read_bytes())
+            self.assertIn(b'Translated First',z.read('subtitles-data.js'))
     def test_real_import_two_language_finalize_and_player_export_preserve_timing(self):
         source = self.imported()
         tracks = [source['track_id']]

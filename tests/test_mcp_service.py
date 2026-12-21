@@ -210,6 +210,9 @@ class ServiceTests(ServiceFixture):
         self.assertEqual(self.service._settings({})['model'], 'large-v3-turbo')
         self.assertEqual(self.service._settings({})['batch_mode'], 'auto')
         self.assertTrue(self.service._settings({})['batch_acceleration'])
+        for device in ('mlx', 'mps'):
+            self.assertFalse(self.service._settings({'device':device})['batch_acceleration'])
+            self.assertTrue(self.service._settings({'device':device,'batch_acceleration':True})['batch_acceleration'])
         self.assertFalse(self.service._settings({'batch_acceleration':False})['batch_acceleration'])
         self.assertEqual(self.service._settings({'batch_size':8})['batch_mode'], 'manual')
         self.assertEqual(self.service._settings({'batch_mode':'manual'})['batch_size'], 4)

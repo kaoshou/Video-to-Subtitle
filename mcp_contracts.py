@@ -26,7 +26,10 @@ SERVER_INSTRUCTIONS = (
     'directory or media/subtitle file path supplied by the user; no folder setup is needed. '
     'list_media returns project_type (opencam, evercam, mp4 or media). export_player defaults '
     'to auto: preserve native OpenCam data or convert EverCam with chapters; use mp4 only '
-    'when explicitly requested. Source projects are preserved and output is a new directory. '
+    'when explicitly requested. Default output_format is html (new directory). For Moodle use '
+    'output_format=scorm12 for MP4 or static EverCam, optional completion_threshold 1-100 '
+    '(default 80), then report get_job.result.zip_path. For multiple videos or both formats, '
+    'submit one request per video and format, each with a fresh request_id. Preserve sources. '
     'In restricted mode use configured root IDs or paths within those roots. Start local '
     'transcription and poll get_job, or import an existing subtitle. Read the '
     'source, list_translation_drafts to discover/resume saved work by source and language '
@@ -69,7 +72,7 @@ TOOL_DESCRIPTIONS = MappingProxyType({
     'get_translation_batch': 'Read up to 50 cues and 8000 source characters for translation; preserve every cue ID.',
     'submit_translation_batch': 'Submit plain translated text for exactly the batch cue IDs and revision; no timing edits.',
     'finalize_translation': 'Publish a complete language track with server-owned timing, marked pending human review.',
-    'export_player': 'Queue a new multilingual player beside the source. Auto preserves OpenCam/EverCam chapters and existing languages, otherwise exports an MP4 player. Use explicit completed track IDs; never overwrite originals.',
+    'export_player': 'Queue a multilingual HTML player (default) or Moodle SCORM 1.2 ZIP beside the source. HTML auto preserves native projects. SCORM supports MP4 and static EverCam chapters. Use completed track IDs. Never overwrites existing files.',
 })
 
 _ID = {'type': 'string', 'minLength': 1, 'maxLength': 128}
@@ -82,7 +85,8 @@ _MUTATING = frozenset(('start_transcription', 'import_subtitle', 'prepare_transl
 _SETTINGS = {
     'model': {'type': 'string', 'enum': ['tiny', 'base', 'small', 'medium', 'large-v3', 'large-v3-turbo']},
     'device': {'type': 'string', 'enum': ['cpu', 'cuda', 'mlx', 'mps']},
-    'batch_acceleration': {'type': 'boolean'}, 'batch_size': {'type': 'integer', 'minimum': 2, 'maximum': 32},
+    'batch_acceleration': {'type': 'boolean', 'description': 'Opt in explicitly on MLX/MPS. CPU/CUDA default to enabled.'},
+    'batch_size': {'type': 'integer', 'minimum': 2, 'maximum': 32},
     'batch_mode': {'type': 'string', 'enum': ['auto', 'manual']},
     'force_zh_tw': {'type': 'boolean'}, 'word_timestamps': {'type': 'boolean'},
     'initial_prompt': {'type': 'string', 'maxLength': 4000}, 'hotwords': {'type': 'string', 'maxLength': 4000},
@@ -133,6 +137,8 @@ TOOL_SCHEMAS = MappingProxyType({
                                         ('draft_id', 'batch_id', 'revision', 'translations', 'request_id')),
     'finalize_translation': _schema({'draft_id': _ID, **_REQUEST}, ('draft_id', 'request_id')),
     'export_player': _schema({'asset_id': _ID, 'track_ids': {'type': 'array', 'minItems': 1, 'maxItems': 32, 'items': _ID},
+                              'output_format': {'type': 'string', 'enum': ['html', 'scorm12']},
+                              'completion_threshold': {'type': 'integer', 'minimum': 1, 'maximum': 100},
                               'player_type': {'type': 'string', 'enum': ['auto', 'mp4', 'opencam', 'evercam']},
                               'title': {'type': 'string', 'minLength': 1, 'maxLength': 200},
                               'default_subtitle': {'type': 'string', 'maxLength': 20}, **_REQUEST},

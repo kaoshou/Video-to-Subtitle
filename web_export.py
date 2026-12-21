@@ -215,13 +215,7 @@ class ExportResult:
     package_id: str
 
 
-def export_package(request, *, app_version, progress, cancelled, accept_warnings=False):
-    if cancelled(): raise ExportCancelled('已取消匯出')
-    issues = inspect_inputs(request)
-    blocking = [i for i in issues if i.severity == 'error' or not accept_warnings]
-    if blocking: raise ValueError('\n'.join(i.message for i in blocking))
-    metadata = {key: value.strip() for key, value in vars(request.metadata).items()}
-    package_id = request.package_id or str(uuid4())
+def player_resources(title):
     base = Path(getattr(sys, '_MEIPASS', Path(__file__).parent)) / 'assets'
     # Only explicitly trusted built-in assets, never JS/HTML from an imported package.
     resources = {name: (base / 'evercam_player' / name).read_bytes()
@@ -229,9 +223,20 @@ def export_package(request, *, app_version, progress, cancelled, accept_warnings
     # One canonical player document for EverCam and MP4. Only the data script
     # differs; the shared runtime hides chapters for standalone packages.
     template = (base / 'evercam_player/index.html').read_text(encoding='utf-8')
-    template = re.sub(r'<title>.*?</title>', lambda _: '<title>' + html.escape(metadata['title']) + '</title>',
+    template = re.sub(r'<title>.*?</title>', lambda _: '<title>' + html.escape(title) + '</title>',
                       template, count=1, flags=re.S)
     resources['index.html'] = template.replace('src="config.js"', 'src="player-config.js"').encode('utf-8')
+    return resources
+
+
+def export_package(request, *, app_version, progress, cancelled, accept_warnings=False, expected_identity=None):
+    if cancelled(): raise ExportCancelled('已取消匯出')
+    issues = inspect_inputs(request)
+    blocking = [i for i in issues if i.severity == 'error' or not accept_warnings]
+    if blocking: raise ValueError('\n'.join(i.message for i in blocking))
+    metadata = {key: value.strip() for key, value in vars(request.metadata).items()}
+    package_id = request.package_id or str(uuid4())
+    resources = player_resources(metadata['title'])
     tracks, manifest_tracks = [], []
     for source in request.subtitles:
         text, cues = read_subtitle(source.path)
@@ -246,7 +251,10 @@ def export_package(request, *, app_version, progress, cancelled, accept_warnings
     with SafeDirectory(request.output_parent) as parent:
         if parent.info(request.folder_name) is not None: raise FileExistsError(request.folder_name)
         with open_source(request.video) as source:
-            size = os.fstat(source.fileno()).st_size
+            stat = os.fstat(source.fileno())
+            if expected_identity and (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) != expected_identity:
+                raise ValueError('影片已變更，請重新選擇教材來源。')
+            size = stat.st_size
             estimated = size + sum(map(len, resources.values())) + 1024 * 1024
             if shutil.disk_usage(parent.path).free < estimated + max(64 * 1024 * 1024, estimated // 20):
                 raise OSError('磁碟可用空間不足，請選擇其他輸出位置')
