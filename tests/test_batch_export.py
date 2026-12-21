@@ -35,9 +35,9 @@ class BatchExportTests(unittest.TestCase):
             self.assertIn(b'"scormThreshold": 95', z.read('player-config.js'))
             self.assertIn(b'zh-TW',z.read('subtitles-data.js'))
         html, = course.glob('*-web')
-        config = (html/'player-config.js').read_text()
+        config = (html/'player-config.js').read_text(encoding='utf-8')
         self.assertEqual(json.loads(config.split('=',1)[1].strip().rstrip(';'))['index'][0]['title'],'簡介')
-        self.assertNotIn('scorm12', (html/'index.html').read_text())
+        self.assertNotIn('scorm12', (html/'index.html').read_text(encoding='utf-8'))
         self.assertCountEqual(scorm_export.batch_sources([self.root]),files)
 
     def test_same_names_and_bad_file_do_not_block_later_jobs(self):

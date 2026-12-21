@@ -1251,7 +1251,7 @@ class SubtitleTranscriber:
                 print("DEBUG: faster-whisper transcribe returned generator.")
 
         except Exception as e:
-            print(f"DEBUG: Error calling model.transcribe: {e}")
+            # Keep the original exception for batch fallback even on legacy Windows consoles.
             error_str = str(e).lower()
 
             # 攔截缺少 ffmpeg 相關錯誤 (例如: [Errno 2] No such file or directory: 'ffmpeg')
