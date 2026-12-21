@@ -8,6 +8,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
+from scorm_dialog import THRESHOLDS, score_option, selected_threshold
 from scorm_export import batch_sources, export_batch
 from ui_drop import dropped_paths, register_file_drop
 from ui_flow import AutoHideScrollableFrame
@@ -58,18 +59,20 @@ class BatchExportDialog(DialogWindow):
         self.rule.grid(row=0, column=2, sticky='e', padx=14, pady=(14, 6))
         ctk.CTkLabel(self.rule, text='完成門檻').pack(side='left', padx=(0, 8))
         self.threshold = ctk.CTkOptionMenu(self.rule, width=88, height=32,
-            values=['50%', '60%', '70%', '80%', '90%', '95%', '100%'])
-        self.threshold.set('80%')
+            values=THRESHOLDS)
+        self.threshold.set(THRESHOLDS[0])
         self.threshold.pack(side='right')
         keyboard_choices(self.formats, self.format_changed)
         keyboard_choices(self.threshold)
-        self.controls.extend((self.formats, self.threshold))
-        ctk.CTkLabel(settings, text='儲存位置').grid(row=1, column=0, padx=14, pady=(6, 14))
+        self.report_score = score_option(settings)
+        self.report_score.grid(row=1, column=1, columnspan=2, sticky='w', pady=(0, 2))
+        self.controls.extend((self.formats, self.threshold, self.report_score))
+        ctk.CTkLabel(settings, text='儲存位置').grid(row=2, column=0, padx=14, pady=(6, 14))
         self.location = ctk.CTkLabel(settings, text='', anchor='w', width=1, text_color=MUTED)
-        self.location.grid(row=1, column=1, sticky='ew', pady=(6, 14))
+        self.location.grid(row=2, column=1, sticky='ew', pady=(6, 14))
         wrap_to_width(self.location)
         buttons = ctk.CTkFrame(settings, fg_color='transparent')
-        buttons.grid(row=1, column=2, sticky='e', padx=14, pady=(6, 14))
+        buttons.grid(row=2, column=2, sticky='e', padx=14, pady=(6, 14))
         self.button(buttons, '變更位置', self.choose_destination, 84).pack(side='right')
         self.reset = self.button(buttons, '還原', lambda: self.set_destination(None), 60)
         self.reset.pack(side='right', padx=(0, 6))
@@ -108,8 +111,10 @@ class BatchExportDialog(DialogWindow):
     def format_changed(self, value):
         if value == 'HTML 網頁':
             self.rule.grid_remove()
+            self.report_score.grid_remove()
         else:
             self.rule.grid()
+            self.report_score.grid()
 
     def set_destination(self, destination):
         self.destination = destination
@@ -205,7 +210,8 @@ class BatchExportDialog(DialogWindow):
             return
         videos = tuple(self.paths)
         formats = FORMATS[self.formats.get()]
-        threshold = int(self.threshold.get().rstrip('%'))
+        threshold = selected_threshold(self.threshold)
+        report_score = 'scorm12' in formats and bool(self.report_score.get())
         self.stopping = False
         self.labels = {p: [] for p in videos}
         self.busy(True)
@@ -216,7 +222,7 @@ class BatchExportDialog(DialogWindow):
         self.progress.grid()
         self.status.configure(text='正在準備教材…')
         self.job = ExportJob(lambda report, stop: export_batch(
-            videos, formats, destination=self.destination, threshold=threshold,
+            videos, formats, destination=self.destination, threshold=threshold, report_score=report_score,
             app_version=self.version, cancelled=stop, progress=report, on_result=self.reports.put))
         self.after(80, self.poll, False)
 

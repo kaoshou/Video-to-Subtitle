@@ -21,7 +21,9 @@
     min-width: min(196px, 100%);
 }
 .lesson-coverage > span:first-child { font-weight: 700; }
-.lesson-coverage [role="status"] { color: var(--ink); font-size: 13px; }
+.lesson-coverage [role="timer"] { color: var(--ink); white-space: nowrap; }
+.lesson-coverage [role="status"] { grid-column: 1 / -1; color: var(--ink); font-size: 13px; }
+.lesson-coverage [role="status"]:empty { display: none; }
 .lesson-progress progress {
     grid-column: 1 / -1;
     width: 100%;

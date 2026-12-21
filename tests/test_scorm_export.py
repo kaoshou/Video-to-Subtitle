@@ -43,6 +43,7 @@ class ScormTest(unittest.TestCase):
             self.assertEqual({t['language'] for t in tracks}, {'zh-TW', 'en'})
             config = self.payload(z, 'player-config.js')
             self.assertEqual(config['scormThreshold'], 85)
+            self.assertFalse(config.get('scormReportScore', False))
             self.assertEqual(config['mode'], 'standalone')
             self.assertNotIn(str(self.root), str(config))
         self.assertNotIn('scorm', self.html.index_path.read_text(encoding='utf8').lower())

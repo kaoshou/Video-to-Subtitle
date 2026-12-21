@@ -27,9 +27,16 @@ class BatchExportTests(unittest.TestCase):
             pass
         files = scorm_export.batch_sources([self.root, self.video, course])
         self.assertCountEqual(files, [self.video,course/'media.mp4'])
-        results = scorm_export.export_batch(files, ('html','scorm12'), threshold=95)
+        results = scorm_export.export_batch(files, ('html','scorm12'), threshold=95, report_score=True)
         self.assertEqual(len(results),4)
         self.assertTrue(all(not row.error for row in results),results)
+        for row in results:
+            if row.path.suffix == '.zip':
+                with ZipFile(row.path) as archive:
+                    data = archive.read('player-config.js').decode()
+                self.assertIs(json.loads(data.split('=',1)[1].strip().rstrip(';'))['scormReportScore'], True)
+            else:
+                self.assertNotIn('scormReportScore', (row.path/'player-config.js').read_text(encoding='utf8'))
         self.assertTrue((self.root/'demo-web-2'/'index.html').exists())
         with ZipFile(self.root/'demo-scorm.zip') as z:
             self.assertIn(b'"scormThreshold": 95', z.read('player-config.js'))
@@ -51,6 +58,8 @@ class BatchExportTests(unittest.TestCase):
         self.assertTrue(results[1].error)
         self.assertFalse((other/'broken-scorm.zip').exists())
         self.assertEqual(results[0].path, other/'demo-scorm.zip')
+        with ZipFile(results[0].path) as archive:
+            self.assertIn(b'"scormThreshold": null', archive.read('player-config.js'))
         self.assertEqual(results[2].path, other/'demo-scorm-2.zip')
         self.assertEqual(results[0].track_count, 2)
         self.assertEqual(results[2].track_count, 0)

@@ -138,7 +138,11 @@ def job_card(job):
     summary_lines = []
     if state == 'succeeded':
         if result.get('zip_path'):
-            summary_lines.extend([f"完成門檻：{result['completion_threshold']}%", '儲存位置：' + result['zip_path']])
+            if result.get('completion_threshold') is not None:
+                summary_lines.append(f"完成門檻：{result['completion_threshold']}%")
+            if result.get('report_score'):
+                summary_lines.append('成績：依觀看比例計分（0–100 分）')
+            summary_lines.append('儲存位置：' + result['zip_path'])
         languages = result.get('languages') or ([result['language']] if result.get('language') else [])
         if languages:
             summary_lines.append('字幕語言：' + '、'.join(language_label(code) for code in languages))

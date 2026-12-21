@@ -124,6 +124,7 @@ def main():
             batch = BatchExportDialog(app, [video, lesson, course / 'media.mp4'], app_version=version)
             batch.formats.set('兩者都要')
             batch.format_changed('兩者都要')
+            batch.report_score.select()
             capture(batch, 'screenshot_batch.png')
             batch.destroy()
             settle()
@@ -177,7 +178,7 @@ def main():
                 state.put('jobs', 'demo-job', {'id': 'demo-job', 'asset_id': 'demo-video',
                     'kind': 'export', 'state': 'succeeded', 'stage': 'complete', 'elapsed_seconds': 71.9,
                     'result': {'zip_path': '/示範教材/Python 程式設計入門-scorm.zip',
-                        'output_format': 'scorm12', 'completion_threshold': 80,
+                        'output_format': 'scorm12', 'completion_threshold': None, 'report_score': True,
                         'player_type': 'mp4', 'languages': ['zh-TW', 'en', 'ja'],
                         'cue_counts': {'zh-TW': 136, 'en': 136, 'ja': 136},
                         'transcriptions': [{'model': 'large-v3-turbo', 'device': 'cuda', 'backend': 'faster-whisper'}],

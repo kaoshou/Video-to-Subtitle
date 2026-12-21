@@ -43,7 +43,9 @@ class TranslationTests(ServiceFixture):
         with ZipFile(outcome['result']['zip_path']) as z:
             cfg = json.loads(z.read('player-config.js').decode().split('=',1)[1].strip().rstrip(';'))
             self.assertEqual(cfg['defaultSubtitle'],'fr')
-            self.assertEqual(cfg['scormThreshold'],80)
+            self.assertIsNone(cfg['scormThreshold'])
+            self.assertIsNone(outcome['result']['completion_threshold'])
+            self.assertFalse(cfg['scormReportScore'])
             self.assertEqual(cfg['title'],'課程')
             self.assertEqual(z.read('media.mp4'),(self.media/'lesson.mp4').read_bytes())
             self.assertIn(b'Translated First',z.read('subtitles-data.js'))

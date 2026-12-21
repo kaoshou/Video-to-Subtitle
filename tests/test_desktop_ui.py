@@ -390,6 +390,7 @@ class DesktopUI(unittest.TestCase):
                    if isinstance(w, self.ctk.CTkToplevel) and w.title() == '批次匯出教材')
         self.assert_buttons_visible(top, ['加入影片', '加入資料夾', '開始匯出', '關閉'])
         self.assertEqual(len(top.paths),1)
+        self.assertFalse(top.report_score.winfo_ismapped())
         import tkinter as tk
         tk.Misc.focus_force(top.formats)
         app.update()
@@ -398,10 +399,17 @@ class DesktopUI(unittest.TestCase):
         app.update()
         self.assertEqual(top.formats.get(), '兩者都要')
         self.assertTrue(top.threshold.winfo_ismapped())
+        self.assertEqual(top.threshold.get(), '不設定')
+        self.assertTrue(top.report_score.winfo_ismapped())
+        self.assertFalse(top.report_score.get())
+        tk.Misc.focus_force(top.report_score)
+        app.update()
+        top.report_score.event_generate('<space>')
+        self.assertTrue(top.report_score.get())
         tk.Misc.focus_force(top.threshold)
         app.update()
-        top.threshold.event_generate('<Down>')
-        top.threshold.event_generate('<Down>')
+        for _ in range(6):
+            top.threshold.event_generate('<Down>')
         self.assertEqual(top.threshold.get(), '95%')
         top.start_button.invoke()
         deadline = time.monotonic()+10
@@ -413,6 +421,7 @@ class DesktopUI(unittest.TestCase):
         self.assertIn('完成', top.status.cget('text'))
         with ZipFile(root/'demo-scorm.zip') as z:
             self.assertIn(b'"scormThreshold": 95', z.read('player-config.js'))
+            self.assertIn(b'"scormReportScore": true', z.read('player-config.js'))
         self.assertTrue((root/'demo-web-2'/'index.html').is_file())
         top.close()
     def test_scorm_separate_from_html(self):
@@ -465,12 +474,13 @@ class DesktopUI(unittest.TestCase):
                 patch('scorm_dialog.messagebox.showinfo') as success, \
                 patch('scorm_dialog.messagebox.showerror') as failure:
             top.mp4.invoke()
-            self.assertEqual(top.threshold.get(), '80%')
-            self.assertEqual(top.name.get(), 'demo')
-            tk.Misc.focus_force(top.threshold)
+            self.assertEqual(top.threshold.get(), '不設定')
+            self.assertFalse(top.report_score.get())
+            tk.Misc.focus_force(top.report_score)
             app.update()
-            top.threshold.event_generate('<Down>')
-            self.assertEqual(top.threshold.get(), '90%')
+            top.report_score.event_generate('<Return>')
+            self.assertTrue(top.report_score.get())
+            self.assertEqual(top.name.get(), 'demo')
             top.export_button.invoke()
             deadline = time.monotonic() + 8
             while top.job and time.monotonic() < deadline:
@@ -481,7 +491,8 @@ class DesktopUI(unittest.TestCase):
             self.assertEqual(save.call_args.kwargs['initialfile'], 'demo-scorm-2.zip')
             self.assertEqual((root / 'demo-scorm.zip').read_bytes(), b'existing')
             with ZipFile(target) as archive:
-                self.assertIn(b'"scormThreshold": 90', archive.read('player-config.js'))
+                self.assertIn(b'"scormThreshold": null', archive.read('player-config.js'))
+                self.assertIn(b'"scormReportScore": true', archive.read('player-config.js'))
 
     def test_opencam_opened_from_homepage_stays_above_home_without_global_topmost(self):
         # Break caught: closing the source picker restores the homepage over

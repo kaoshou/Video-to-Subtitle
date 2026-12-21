@@ -110,22 +110,24 @@ def _manifest(identifier, title, names):
     return ET.tostring(root, encoding='utf-8', xml_declaration=True)
 
 
-def export_scorm(course, destination, *, title=None, threshold=80,
+def export_scorm(course, destination, *, title=None, threshold=None, report_score=False,
                  progress=lambda n, total: None, cancelled=lambda: False):
     target = Path(destination).absolute()
     with SafeDirectory(target.parent) as directory:
-        write_course(course, directory, target.name, title=title, threshold=threshold,
+        write_course(course, directory, target.name, title=title, threshold=threshold, report_score=report_score,
                      progress=progress, cancelled=cancelled)
     return target
 
 
-def write_course(course, directory, name, *, title=None, threshold=80, default_subtitle=None,
-                 progress, cancelled, publication=None, html=False):
+def write_course(course, directory, name, *, title=None, threshold=None, default_subtitle=None,
+                 progress, cancelled, publication=None, html=False, report_score=False):
     """Use a pinned parent for both desktop exports and authorized MCP jobs."""
     validate_folder_name(name)
     if not html and Path(name).suffix.lower() != '.zip':
         raise ValueError('請使用 .zip 副檔名。')
-    if type(threshold) is not int or not 1 <= threshold <= 100:
+    if type(report_score) is not bool:
+        raise ValueError('觀看比例計分須為布林值。')
+    if threshold is not None and (type(threshold) is not int or not 1 <= threshold <= 100):
         raise ValueError('完成門檻須為 1 到 100 的整數。')
     title = (course.title if title is None else title).strip()
     if not title or re.search(r'[\x00-\x1f\ufffe\uffff]', title):
@@ -172,6 +174,7 @@ def write_course(course, directory, name, *, title=None, threshold=80, default_s
                       src=[{'src': 'media.mp4', 'type': 'video/mp4'}])
         if not html:
             config['scormThreshold'] = threshold
+            config['scormReportScore'] = report_score
         files['player-config.js'] = ('window.VTS_PLAYER_CONFIG = ' +
                                      json.dumps(config, allow_nan=False) + ';\n').encode()
         if html:
@@ -239,7 +242,7 @@ def next_name(parent, stem, fmt):
     raise FileExistsError('無法找到可用的教材名稱。')
 
 
-def export_batch(videos, formats, *, destination=None, threshold=80, app_version='development',
+def export_batch(videos, formats, *, destination=None, threshold=None, report_score=False, app_version='development',
                  cancelled=lambda: False, progress=lambda n, total: None, on_result=lambda row: None):
     """One atomic publication per output. Do not roll back earlier successes."""
     from web_export import export_package
@@ -274,6 +277,7 @@ def export_batch(videos, formats, *, destination=None, threshold=80, app_version
                 else:
                     with SafeDirectory(parent) as directory:
                         write_course(course, directory, name, html=fmt == 'html', threshold=threshold,
+                                     report_score=report_score,
                                      progress=report, cancelled=cancelled)
                 row = BatchResult(video, fmt, parent / name, track_count=len(course.tracks))
             except ExportCancelled:

@@ -28,7 +28,8 @@ SERVER_INSTRUCTIONS = (
     'to auto: preserve native OpenCam data or convert EverCam with chapters; use mp4 only '
     'when explicitly requested. Default output_format is html (new directory). For Moodle use '
     'output_format=scorm12 for MP4 or static EverCam, optional completion_threshold 1-100 '
-    '(default 80), then report get_job.result.zip_path. For multiple videos or both formats, '
+    '(omit for cumulative playback time and coverage without a completion target). Only set report_score=true when the teacher requests grading by viewing '
+    'percentage (0-100, default off). Report get_job.result.zip_path. For multiple videos or both formats, '
     'submit one request per video and format, each with a fresh request_id. Preserve sources. '
     'In restricted mode use configured root IDs or paths within those roots. Start local '
     'transcription and poll get_job, or import an existing subtitle. Read the '
@@ -139,6 +140,7 @@ TOOL_SCHEMAS = MappingProxyType({
     'export_player': _schema({'asset_id': _ID, 'track_ids': {'type': 'array', 'minItems': 1, 'maxItems': 32, 'items': _ID},
                               'output_format': {'type': 'string', 'enum': ['html', 'scorm12']},
                               'completion_threshold': {'type': 'integer', 'minimum': 1, 'maximum': 100},
+                              'report_score': {'type': 'boolean', 'description': 'SCORM only. Report unique viewing percentage as a grade (0-100). Off by default.'},
                               'player_type': {'type': 'string', 'enum': ['auto', 'mp4', 'opencam', 'evercam']},
                               'title': {'type': 'string', 'minLength': 1, 'maxLength': 200},
                               'default_subtitle': {'type': 'string', 'maxLength': 20}, **_REQUEST},
