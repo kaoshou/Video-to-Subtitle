@@ -413,7 +413,12 @@ class ServiceTests(ServiceFixture):
         release.set()
         self.assertEqual(self.wait_job(first['job_id'])['state'], 'cancelled')
         self.assertEqual(self.wait_job(second['job_id'])['state'], 'cancelled')
-        self.assertFalse(self.service.busy)
+        # The worker persists the terminal job record before its finally block
+        # releases the busy flag. Check both without assuming thread ordering.
+        deadline = time.monotonic() + self.JOB_TIMEOUT
+        while self.service.busy and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertFalse(self.service.busy, 'Worker stayed busy after both jobs were cancelled')
         self.assertEqual(self.state.records('sources'), [])
 
     def test_restart_marks_old_nonterminal_jobs_interrupted(self):
