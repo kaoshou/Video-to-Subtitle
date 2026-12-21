@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-import time
 import unittest
 from unittest.mock import patch
 
@@ -189,10 +188,7 @@ class TranslationTests(ServiceFixture):
         with patch.object(self.api, 'export_package', revoked_after_build):
             accepted = self.service.call('export_player', {'asset_id': self.assets()['lesson.mp4'],
                 'track_ids': [source['track_id']], 'request_id': 'revoked-export'})
-            deadline = time.monotonic() + 5
-            while self.service.busy and time.monotonic() < deadline:
-                time.sleep(.01)
-        job = self.state.get('jobs', accepted['job_id'])
+            job = self.wait_job(accepted['job_id'])
         self.assertEqual(job['state'], 'failed')
         self.assertEqual(job['error']['code'], 'ROOT_NOT_ALLOWED')
         self.assertEqual(list(self.media.glob('lesson-web*')), [])

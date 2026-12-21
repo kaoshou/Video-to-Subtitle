@@ -15,6 +15,8 @@ SRT = '1\n00:00:00,123 --> 00:00:00,456\nFirst\n\n2\n00:00:00,400 --> 00:00:00,9
 
 
 class ServiceFixture(unittest.TestCase):
+    # Startup and final publication both revalidate paths on shared Windows disks.
+    JOB_TIMEOUT = 30
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -43,7 +45,7 @@ class ServiceFixture(unittest.TestCase):
     def wait_job(self, id):
         # Export includes Windows safe publication/revalidation and can exceed
         # ten seconds on shared CI disks; keep a bounded wait with diagnostics.
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + self.JOB_TIMEOUT
         while time.monotonic() < deadline:
             job = self.service.call('get_job', {'job_id': id})
             if job['state'] in ('succeeded', 'failed', 'cancelled', 'interrupted'):
@@ -177,14 +179,14 @@ class ServiceTests(ServiceFixture):
             def load_model(fake, **kwargs): pass
             def run(fake, path, **kwargs):
                 entered.set()
-                release.wait(5)
+                release.wait(self.JOB_TIMEOUT)
                 return None
         self.service.close()
         self.service = self.api.Service(self.state, transcribe_factory=Fake)
         accepted = self.service.call('start_transcription', {'asset_id': self.assets()['lesson.mp4'],
                                                             'request_id': 'owner-job'})
         try:
-            self.assertTrue(entered.wait(3))
+            self.assertTrue(entered.wait(self.JOB_TIMEOUT))
             with self.assertRaises(MCPError) as raised:
                 self.api.Service(self.state)
             self.assertEqual(raised.exception.code, 'SERVICE_BUSY')
@@ -353,7 +355,7 @@ class ServiceTests(ServiceFixture):
                 self.assertTrue(kwargs['batch_acceleration'])
                 self.assertNotIn('batch_mode', kwargs)
                 entered.set()
-                release.wait(5)
+                release.wait(self.JOB_TIMEOUT)
                 fake.last_batch_decision = {'requested_mode':'auto', 'effective_size':8, 'reason':'automatic',
                     'rationale':'Conservative cuda memory/core estimate: 8; not benchmarked'}
                 output = Path(path).with_suffix('.srt')
@@ -362,7 +364,7 @@ class ServiceTests(ServiceFixture):
         self.service.close()
         self.service = self.api.Service(self.state, transcribe_factory=Fake)
         accepted = self.service.call('start_transcription', {'asset_id':self.assets()['lesson.mp4'], 'request_id':'auto-plan'})
-        self.assertTrue(entered.wait(3))
+        self.assertTrue(entered.wait(self.JOB_TIMEOUT))
         queued = self.state.get('jobs', accepted['job_id'])['arguments']['settings']
         self.assertEqual(queued['batch_mode'], 'auto')
         self.assertNotIn('batch_size', queued)
@@ -391,7 +393,7 @@ class ServiceTests(ServiceFixture):
                 self.assertNotEqual(Path(path).parent, self.media)
                 self.assertEqual(Path(path).read_bytes(), original)
                 entered.set()
-                release.wait(5)
+                release.wait(self.JOB_TIMEOUT)
                 output = Path(path).with_suffix('.srt')
                 output.write_text(SRT)
                 return str(output)
@@ -400,7 +402,7 @@ class ServiceTests(ServiceFixture):
         self.addCleanup(release.set)
         first = self.service.call('start_transcription', {'asset_id': self.assets()['lesson.mp4'],
                                                         'request_id': 'fake-first'})
-        self.assertTrue(entered.wait(3))
+        self.assertTrue(entered.wait(self.JOB_TIMEOUT))
         self.assertTrue(self.service.busy)
         second = self.service.call('start_transcription', {'asset_id': self.assets()['lesson.mp4'],
                                                          'request_id': 'fake-second'})
@@ -430,7 +432,7 @@ class ServiceTests(ServiceFixture):
             def load_model(fake, **kwargs): pass
             def run(fake, path, **kwargs):
                 entered.set()
-                release.wait(5)
+                release.wait(self.JOB_TIMEOUT)
                 output = Path(path).with_suffix('.srt')
                 output.write_text(SRT)
                 return str(output)
@@ -441,7 +443,7 @@ class ServiceTests(ServiceFixture):
         accepted = self.service.call('start_transcription', {'asset_id': self.assets()['lesson.mp4'],
                                                             'request_id': 'durable-cancel'})
         try:
-            self.assertTrue(entered.wait(3))
+            self.assertTrue(entered.wait(self.JOB_TIMEOUT))
             self.assertEqual(other.call('cancel_job', accepted)['state'], 'cancelling')
         finally:
             release.set()
@@ -488,7 +490,7 @@ class ServiceTests(ServiceFixture):
         try:
             accepted = self.service.call('start_transcription', {'asset_id': self.assets()['lesson.mp4'],
                                                                 'request_id': 'wait-lock'})
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + self.JOB_TIMEOUT
             while self.service.call('get_job', accepted)['state'] == 'queued' and time.monotonic() < deadline:
                 time.sleep(.01)
             self.assertEqual(self.service.call('get_job', accepted)['state'], 'preparing')
@@ -510,7 +512,7 @@ class ServiceTests(ServiceFixture):
                     def load_model(fake, **kwargs): pass
                     def run(fake, path, **kwargs):
                         entered.set()
-                        release.wait(5)
+                        release.wait(self.JOB_TIMEOUT)
                         output = Path(path).with_suffix('.srt')
                         output.write_text(SRT)
                         return str(output)
@@ -520,7 +522,7 @@ class ServiceTests(ServiceFixture):
                 accepted = self.service.call('start_transcription', {'asset_id': self.assets()['lesson.mp4'],
                     'request_id': 'finish-' + str(remove_root)})
                 try:
-                    self.assertTrue(entered.wait(3))
+                    self.assertTrue(entered.wait(self.JOB_TIMEOUT))
                     self.state.configure(False, [] if remove_root else [self.media], stop_mode='finish')
                 finally:
                     release.set()

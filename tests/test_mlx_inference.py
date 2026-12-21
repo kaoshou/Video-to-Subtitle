@@ -1,3 +1,4 @@
+import io
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -116,7 +117,10 @@ class MLXTests(unittest.TestCase):
                 return 'native'
             self.model.decode.side_effect = decode
             events = []
+            # A localized error must not turn into a console encoding error.
             with tempfile.TemporaryDirectory() as folder, \
+                    io.TextIOWrapper(io.BytesIO(), encoding='cp1252') as console, \
+                    patch.object(sys, 'stdout', console), \
                     patch.dict(sys.modules, {'mlx_whisper': SimpleNamespace(transcribe=self.native),
                         'faster_whisper.audio': SimpleNamespace(decode_audio=lambda *args:self.audio)}), \
                     patch('inference_optimizations.as_mlx_audio', side_effect=lambda a:a), \
