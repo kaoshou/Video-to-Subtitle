@@ -15,7 +15,9 @@ test('homepage gives a concise first-run path and uses genuine screenshots', asy
     assert.match(html, /字幕安心生成。/);
     assert.match(html, /https:\/\/github\.com\/kaoshou\/Video-to-Subtitle\/releases\/latest/);
     assert.match(html, /\/Video-to-Subtitle\/guide\//);
-    for (const asset of ['screenshot_main.png', 'screenshot_editor.png', 'screenshot_models.png', 'player-mobile.png']) assert.ok(html.includes(asset), asset);
+    for (const asset of ['screenshot_main.png', 'screenshot_editor.png', 'screenshot_models.png', 'screenshot_batch.png', 'player-mobile.png']) assert.ok(html.includes(asset), asset);
+    assert.match(html, /批次匯出教材/);
+    assert.match(html, /SCORM 1\.2/);
     assert.match(html, /雙語字幕與顯示方式/);
     assert.match(html, /CC → 字幕外觀/);
     assert.doesNotMatch(html, /fonts\.googleapis|google-analytics|gtag\(/);

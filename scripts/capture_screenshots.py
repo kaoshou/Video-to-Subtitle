@@ -70,10 +70,9 @@ def main():
         captures = []
 
         def settle():
-            deadline = time.monotonic() + 1.5
-            while time.monotonic() < deadline:
-                app.update()
-                time.sleep(0.02)
+            # Let native Tk service worker events as in the running app.
+            app.after(1500, app.quit)
+            app.mainloop()
             if errors:
                 raise RuntimeError('\n'.join(errors))
 
@@ -161,10 +160,17 @@ def main():
             state.configure(True, [], access_mode='general')
             state.put('assets', 'demo-video', {'id': 'demo-video',
                 'relative': 'Python 程式設計入門.mp4', 'project': {'type': 'mp4'}})
+            def wait_for_dialog(ready, description):
+                deadline = time.monotonic() + 30
+                while not ready() and time.monotonic() < deadline:
+                    settle()
+                assert ready(), f'MCP did not finish loading {description}'
+
             dialog = MCPSettingsDialog(app, state=state)
             try:
                 dialog.top.geometry('940x1040+80+70')
                 settle()
+                wait_for_dialog(lambda: dialog._policy_ready and not dialog.busy, 'the connection policy')
                 dialog.client.set('codex')
                 dialog._notice('示範畫面：使用暫存資料，不影響實際設定與影片。')
                 capture(dialog.top, 'screenshot_mcp_connect.png')
@@ -182,6 +188,7 @@ def main():
                         'unchecked_languages': []}})
                 dialog.tabs.set('工作狀態')
                 dialog.refresh_jobs()
+                wait_for_dialog(lambda: 'demo-job' in (dialog._jobs_signature or ''), 'the SCORM job')
                 capture(dialog.top, 'screenshot_mcp_jobs.png')
                 dialog.tabs.set('進階管理')
                 capture(dialog.top, 'screenshot_mcp_advanced.png')
