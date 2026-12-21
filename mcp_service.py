@@ -754,9 +754,9 @@ class Service:
         return tracks
 
     def _export_player(self, asset_id, track_ids, title=None, default_subtitle=None, player_type='auto',
-                       output_format='html', completion_threshold=None):
-        if completion_threshold is not None and output_format != 'scorm12':
-            raise MCPError('INVALID_ARGUMENT', 'A completion threshold requires output_format=scorm12.')
+                       output_format='html', completion_threshold=None, report_score=None):
+        if (completion_threshold is not None or report_score is not None) and output_format != 'scorm12':
+            raise MCPError('INVALID_ARGUMENT', 'completion_threshold and report_score require output_format=scorm12.')
         asset = self._asset(asset_id)
         if Path(asset['relative']).suffix.lower() != '.mp4':
             raise MCPError('INVALID_ARGUMENT', 'Player export requires an MP4 asset.')
@@ -773,7 +773,8 @@ class Service:
         return self._admit('export', asset_id, {'track_ids': track_ids, 'title': title,
                                                'default_subtitle': default, 'player_type': selected,
                                                'output_format': output_format,
-                                               'completion_threshold': completion_threshold or 80})
+                                               'report_score': report_score is True,
+                                               'completion_threshold': completion_threshold})
 
     def _get_job(self, job_id):
         job = self.state.get('jobs', job_id)
@@ -1044,6 +1045,7 @@ class Service:
         relative = '' if source.parent == Path('.') else source.parent.as_posix()
         title = args['title'] or (course.title if course.chapters is not None else source.stem)
         threshold = args['completion_threshold']
+        report_score = args.get('report_score', False)
 
         @contextlib.contextmanager
         def authorize(inventory):
@@ -1058,7 +1060,8 @@ class Service:
                 yield
                 current.update(state='succeeded', stage='complete', result=dict(
                     result, player_type=args['player_type'], output_format='scorm12',
-                    completion_threshold=threshold, zip_path=str(Path(parent.path) / name),
+                    completion_threshold=threshold, report_score=report_score,
+                    zip_path=str(Path(parent.path) / name),
                     source_path=str(Path(parent.path) / source.name)))
 
         with self.state.directory(asset['root_id'], relative, admitted_generation=job['generation']) as parent:
@@ -1067,7 +1070,7 @@ class Service:
                 if parent.info(name) is not None:
                     continue
                 try:
-                    write_course(course, parent, name, title=title, threshold=threshold,
+                    write_course(course, parent, name, title=title, threshold=threshold, report_score=report_score,
                                  progress=lambda done, size: progress.progress(done / size if size else 1.),
                                  default_subtitle=args['default_subtitle'], publication=authorize,
                                  cancelled=lambda: self._cancelled(job))

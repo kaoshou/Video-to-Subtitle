@@ -46,7 +46,7 @@ class ProjectPlayers(ServiceFixture):
         # Only completed, explicitly selected languages can be the default.
         with self.assertRaises(MCPError):
             self.service.call('export_player', args)
-        args.update(default_subtitle='en', request_id='zip2')
+        args.update(default_subtitle='en', request_id='zip2', report_score=True)
         try:
             accepted = self.service.call('export_player', args)
         except MCPError as error:
@@ -57,6 +57,7 @@ class ProjectPlayers(ServiceFixture):
         self.assertEqual(Path(result['zip_path']), self.media / 'media-scorm-2.zip')
         self.assertNotIn('index_path', result)
         self.assertEqual(result['completion_threshold'], 90)
+        self.assertIs(result['report_score'], True)
         self.assertEqual(result['cue_counts'], {'en':2, 'ja':2, 'zh-TW':2})
         with ZipFile(result['zip_path']) as z:
             self.assertIsNone(z.testzip())
@@ -64,12 +65,14 @@ class ProjectPlayers(ServiceFixture):
             self.assertNotIn('config.js', z.namelist())
             cfg = json.loads(z.read('player-config.js').decode().split('=',1)[1].strip().rstrip(';'))
             self.assertEqual(cfg['scormThreshold'], 90)
+            self.assertIs(cfg['scormReportScore'], True)
             self.assertEqual(cfg['index'][0]['title'], '第一章')
             self.assertEqual(cfg['defaultSubtitle'], 'en')
         self.assertEqual(old.read_bytes(),b'previous')
         self.assertEqual(self.service.call('export_player', args), accepted)
         card = job_card(self.state.get('jobs', accepted['job_id']))
         self.assertIn('SCORM', card['kind'])
+        self.assertIn('成績', '\n'.join(card['summary_lines']))
         self.assertIn(result['zip_path'], '\n'.join(card['summary_lines']))
         self.assertFalse(card['can_open'])
 
@@ -93,6 +96,15 @@ class ProjectPlayers(ServiceFixture):
         self.assertEqual(result['error']['code'], 'SOURCE_CHANGED', result)
         self.assertFalse(list(self.media.glob('*.zip')))
         self.assertFalse(list(self.media.glob('.vts-*')))
+
+    def test_scorm_score_requires_a_boolean_and_scorm_output(self):
+        source = self.imported()
+        for i, (fmt, flag) in enumerate([('html', True), ('scorm12', 'false'), ('scorm12', 1)]):
+            with self.assertRaises(MCPError) as exc:
+                self.service.call('export_player', dict(asset_id=self.assets()['lesson.mp4'],
+                    track_ids=[source['track_id']], request_id=f'bad-score-{i}', output_format=fmt,
+                    report_score=flag))
+            self.assertEqual(exc.exception.code, 'INVALID_ARGUMENT')
 
     def test_scorm_invalid_threshold_and_html_threshold_are_rejected(self):
         source = self.imported()

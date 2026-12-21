@@ -2,7 +2,8 @@
 (() => {
     'use strict';
     const video = document.getElementById('course-video');
-    const {packageId, scormThreshold} = window.VTS_PLAYER_CONFIG;
+    const {packageId, scormThreshold, scormReportScore} = window.VTS_PLAYER_CONFIG;
+    const hasThreshold = Number.isInteger(scormThreshold) && scormThreshold > 0 && scormThreshold <= 100;
     const bar = document.createElement('div');
     bar.className = 'lesson-progress';
     const status = document.createElement('span');
@@ -32,8 +33,17 @@
     const bits = new Uint8Array(2500);
     const units = bits.length * 8;
     let count = 0;
-    let lessonStatus, location = 0;
-    const prefix = 'v1:' + packageId + ':';
+    let lessonStatus, location = 0, priorSeconds = 0;
+    const prefix = 'v2:' + packageId + ':';
+    const legacyPrefix = 'v1:' + packageId + ':';
+    function parseTime(value) {
+        const parts = /^(\d{1,4}):([0-5]\d):([0-5]\d(?:\.\d{1,2})?)$/.exec(value);
+        return parts ? Number(parts[1]) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) : 0;
+    }
+    function displayTime(seconds) {
+        const whole = Math.floor(seconds);
+        return pad(Math.floor(whole / 3600)) + ':' + pad(Math.floor(whole / 60) % 60) + ':' + pad(whole % 60);
+    }
     if (!api) {
         status.textContent = '預覽模式 · 未連線至學習平台，不記錄觀看進度。';
         return;
@@ -57,9 +67,14 @@
             return;
         }
         lessonStatus = read('cmi.core.lesson_status');
+        // total_time is read-only and includes previous sessions in this attempt.
+        // A saved checkpoint can be newer if the previous tab closed before LMSFinish.
+        try { priorSeconds = parseTime(read('cmi.core.total_time')); } catch { /* use checkpoint */ }
         const saved = read('cmi.suspend_data');
-        if (saved.startsWith(prefix)) {
-            const bytes = atob(saved.slice(prefix.length));
+        if (saved.startsWith(prefix) || saved.startsWith(legacyPrefix)) {
+            const [data, checkpoint] = saved.slice(prefix.length).split('|');
+            const bytes = atob(data);
+            if (saved.startsWith(prefix)) priorSeconds = Math.max(priorSeconds, parseTime(checkpoint));
             if (bytes.length !== bits.length) throw Error();
             for (let i = 0; i < bytes.length; i++) {
                 bits[i] = bytes.charCodeAt(i);
@@ -76,7 +91,10 @@
         return;
     }
     const complete = () => ['completed', 'passed'].includes(lessonStatus);
+    // Moodle may auto-complete "not attempted" on finish. Keep a resumable
+    // attempt open when no threshold was requested. Never undo a prior pass.
     if (!complete()) lessonStatus = 'incomplete';
+    const reachedThreshold = () => hasThreshold && !complete() && count * 100 >= scormThreshold * units;
     let elapsed = 0, finished = false, dirty = true, started = false;
     let playing = false, last = null;
     let runWall = 0, runMedia = 0;
@@ -85,12 +103,17 @@
     meter.max = 100;
     meter.setAttribute('aria-label', '已觀看比例');
     const coverage = document.createElement('span');
+    const timerLabel = document.createElement('span');
+    timerLabel.setAttribute('role', 'timer');
     const summary = document.createElement('div');
     summary.className = 'lesson-coverage';
-    summary.append(coverage, status, meter);
+    summary.append(coverage, timerLabel, meter, status);
     bar.append(summary);
+    const coveragePercent = () => Math.floor(count * 100 / units);
     function renderCoverage() {
-        const percent = Math.floor(count * 100 / units);
+        const time = '累積閱讀 ' + displayTime(priorSeconds + elapsed);
+        if (timerLabel.textContent !== time) timerLabel.textContent = time;
+        const percent = coveragePercent();
         if (coverage.textContent && meter.value === percent) return;
         meter.value = percent;
         coverage.textContent = '已觀看 ' + percent + '%';
@@ -99,12 +122,14 @@
     // The first playing event can arrive a few frames after the first sample.
     // Keep only a contiguous boundary, never bridge a seek or a hidden tab.
     let boundary = video.currentTime;
+    let resumeTarget = null;
     const resume = document.createElement('button');
     function offerResume() {
         if (started || !(location > 0 && location < video.duration)) return;
         resume.type = 'button';
         resume.textContent = '從 ' + Math.floor(location / 60) + ':' + pad(Math.floor(location % 60)) + ' 繼續';
         resume.onclick = () => {
+            resumeTarget = location;
             video.currentTime = location;
             resume.remove();
             video.play().catch(() => video.focus());
@@ -114,23 +139,41 @@
     video.addEventListener('loadedmetadata', offerResume);
     offerResume();
 
+    function reportScore() {
+        // Opening the lesson alone must not create or reset a grade.
+        if (scormReportScore !== true || !started || !count) return true;
+        try {
+            api.LMSSetValue('cmi.core.score.min', '0');
+            api.LMSSetValue('cmi.core.score.max', '100');
+            return ok(api.LMSSetValue('cmi.core.score.raw', String(coveragePercent())));
+        } catch {
+            return false;
+        }
+    }
+
     function save() {
         if (finished || !dirty) return;
-        if (!complete() && count * 100 >= scormThreshold * units) lessonStatus = 'completed';
+        if (reachedThreshold()) lessonStatus = 'completed';
         try {
             const values = {
                 'cmi.core.lesson_status': lessonStatus,
                 'cmi.core.session_time': timeSpan(elapsed),
                 'cmi.core.lesson_location': String(location),
-                'cmi.suspend_data': prefix + btoa(String.fromCharCode(...bits)),
+                'cmi.suspend_data': prefix + btoa(String.fromCharCode(...bits)) + '|' + timeSpan(priorSeconds + elapsed),
                 'cmi.core.exit': complete() ? '' : 'suspend'
             };
             for (const [key, value] of Object.entries(values)) {
                 if (!ok(api.LMSSetValue(key, value))) throw Error();
             }
+            // Commit the resume data even if the LMS rejected the grade.
+            const scored = reportScore();
             if (!ok(api.LMSCommit(''))) throw Error();
-            dirty = false;
-            const message = complete() ? '已完成' : '目標 ' + scormThreshold + '%';
+            dirty = !scored;
+            if (!scored) {
+                status.textContent = '進度已存，成績未同步';
+                return;
+            }
+            const message = hasThreshold ? (complete() ? '已完成' : '目標 ' + scormThreshold + '%') : '';
             if (status.textContent !== message) status.textContent = message;
         } catch {
             status.textContent = '尚未同步，將重試';
@@ -170,7 +213,7 @@
             }
         }
         renderCoverage();
-        if (!complete() && count * 100 >= scormThreshold * units) save();
+        if (reachedThreshold()) save();
     }
     video.addEventListener('playing', () => {
         if (playing && last) sample();
@@ -191,8 +234,14 @@
     });
     video.addEventListener('seeking', () => { resetClock(); boundary = last = null; });
     video.addEventListener('seeked', () => {
-        boundary = playing || document.hidden ? null : video.currentTime;
-        if (playing && !document.hidden) last = snapshot();
+        // Playback may already have advanced by the time the browser fires
+        // seeked. Anchor only the explicit resume action to the saved position.
+        const target = resumeTarget;
+        resumeTarget = null;
+        const pos = video.currentTime;
+        const start = target !== null && pos >= target && pos - target < 0.2 ? target : pos;
+        boundary = playing || document.hidden ? null : start;
+        if (playing && !document.hidden) last = {...snapshot(), pos: start};
     });
     for (const name of ['pause', 'ended', 'waiting', 'error']) {
         video.addEventListener(name, () => {
@@ -205,6 +254,7 @@
     }
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+            resumeTarget = null;
             sample();
             resetClock();
             boundary = last = null;

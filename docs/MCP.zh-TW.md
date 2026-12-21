@@ -8,7 +8,7 @@ MCP 讓支援本機工具的 AI 客戶端在本機轉錄、讀取字幕、分批
 
 ![AI 工具連接：啟用開關、工具選擇與本機測試](../screenshot_mcp_connect.png)
 
-以下畫面來自 v2.12.0 真實程式，以隔離環境及示範工作資料擷取；工作摘要的模型、語言與耗時為示範資料，不是實際辨識或客戶端連線紀錄。
+以下畫面來自 v2.12.1 真實程式，以隔離環境及示範工作資料擷取；工作摘要的模型、語言與耗時為示範資料，不是實際辨識或客戶端連線紀錄。
 
 1. 在主畫面下方、靠近「模型儲存管理」的位置，按「AI 工具連接」。視窗會讀取既有權限；單純開啟不會啟用或改寫 AI 客戶端設定。
 2. 在「開始連接」步驟 1 開啟「啟用 AI 連接」，按「套用權限」。一般模式可處理目前使用者有權讀取的影音與字幕，並在影片旁建立新的播放器資料夾。需要縮小範圍時，至「進階管理」開啟「僅允許指定資料夾」、加入資料夾並套用。既有受限設定會保留；可在此關閉限制並套用，切換為一般模式。
@@ -200,7 +200,7 @@ OpenCam 的 `project` 資訊另含標題、章節數與既有字幕語言。匯�
 
 ### 用 AI 匯出 Moodle 教材
 
-> 請用 Video to Subtitle MCP 處理這個資料夾的 MP4，產生繁體中文字幕、校正後翻成英文。每支影片各自輸出 HTML 與 SCORM 1.2，完成門檻 90%，列出成功的路徑和失敗原因。
+> 請用 Video to Subtitle MCP 處理這個資料夾的 MP4，產生繁體中文字幕、校正後翻成英文。每支影片各自輸出 HTML 與 SCORM 1.2，不設定完成門檻，請把觀看比例回報為 Moodle 成績，列出成功的路徑和失敗原因。
 
 沿用 `export_player`。省略 `output_format` 或填入 `html` 會產生原有的網頁資料夾。填入 `scorm12` 會在影片旁建立新的 ZIP，包含 HTML 播放器、影片及字幕。可用於一般 MP4 與具有靜態章節設定的 EverCam。OpenCam 要保留原有章節時請選 HTML。
 
@@ -209,13 +209,16 @@ OpenCam 的 `project` 資訊另含標題、章節數與既有字幕語言。匯�
   "asset_id": "影片的 asset_id",
   "track_ids": ["繁體中文的 track_id", "英文的 track_id"],
   "output_format": "scorm12",
-  "completion_threshold": 90,
+  "player_type": "auto",
+  "report_score": true,
   "default_subtitle": "zh-TW",
   "request_id": "lesson-01-scorm-001"
 }
 ```
 
-`completion_threshold` 僅供 SCORM 使用，接受 1 至 100 的整數，預設為 80。每支影片、每種格式各呼叫一次，使用不同的 `request_id`，可重用已完成的字幕軌。透過 `get_job` 查詢，成功後讀取 `result.zip_path`、`completion_threshold`、`languages` 和 `cue_counts`。同一請求重送會取得原工作。ZIP 可直接上傳至 Moodle，程式不會自動登入或上傳。
+`completion_threshold` 僅供 SCORM 使用，預設省略，播放器顯示累積閱讀時數和觀看比例，`result.completion_threshold` 為 `null`。需要自動完成時才傳入 1 至 100 的整數。每支影片、每種格式各呼叫一次，使用不同的 `request_id`，可重用已完成的字幕軌。透過 `get_job` 查詢，成功後讀取 `result.zip_path`、`completion_threshold`、`languages` 和 `cue_counts`。同一請求重送會取得原工作。ZIP 可直接上傳至 Moodle，程式不會自動登入或上傳。
+
+`report_score` 僅供 `scorm12` 使用，預設為 `false`。指定 `true` 後，學生播放時會將已觀看的整數百分比回報為 0 至 100 分，重複觀看同一段只計一次。計分和完成門檻互相獨立，不設門檻也可以計分。匯出後可從 `get_job.result.report_score` 確認是否啟用。
 
 ## 背景工作、停用與運算單元
 

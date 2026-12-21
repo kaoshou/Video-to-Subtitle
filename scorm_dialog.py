@@ -14,6 +14,30 @@ from web_export_dialog import ExportJob
 from web_export_form import language_label
 
 
+def score_option(parent):
+    """Opt in per export, whether publishing one lesson or a batch."""
+    import tkinter as tk
+    option = ctk.CTkCheckBox(parent, text='將觀看比例回報為 Moodle 成績（滿分 100 分）',
+                            height=28, checkbox_width=19, checkbox_height=19, border_width=2)
+    tk.Frame.configure(option, takefocus=1)
+    def toggle(event):
+        option.toggle()
+        return 'break'
+    for key in ('space', 'Return'):
+        tk.Misc.bind(option, f'<{key}>', toggle)
+    tk.Misc.bind(option, '<FocusIn>', lambda _: option.configure(bg_color=SURFACE))
+    tk.Misc.bind(option, '<FocusOut>', lambda _: option.configure(bg_color=CARD))
+    return option
+
+
+THRESHOLDS = ['不設定', '50%', '60%', '70%', '80%', '90%', '95%', '100%']
+
+
+def selected_threshold(menu):
+    value = menu.get()
+    return None if value == THRESHOLDS[0] else int(value.rstrip('%'))
+
+
 class ScormDialog(DialogWindow):
     def __init__(self, parent):
         super().__init__(parent)
@@ -53,14 +77,16 @@ class ScormDialog(DialogWindow):
         self.name.grid(row=2, column=1, padx=(0, 18), sticky='ew')
         ctk.CTkLabel(box, text='完成門檻').grid(row=3, column=0, padx=18, sticky='w')
         rule = ctk.CTkFrame(box, fg_color='transparent')
-        rule.grid(row=3, column=1, sticky='ew', pady=(12, 16), padx=(0, 18))
-        self.threshold = ctk.CTkOptionMenu(rule, values=['50%', '60%', '70%', '80%', '90%', '95%', '100%'],
+        rule.grid(row=3, column=1, sticky='ew', pady=(12, 6), padx=(0, 18))
+        self.threshold = ctk.CTkOptionMenu(rule, values=THRESHOLDS,
                                            width=94, height=32)
-        self.threshold.set('80%')
+        self.threshold.set(THRESHOLDS[0])
         self.threshold.pack(side='left')
         keyboard_choices(self.threshold)
-        ctk.CTkLabel(rule, text='重播會累計時間，觀看比例只算一次。', font=ui_font(size=12),
+        ctk.CTkLabel(rule, text='累積閱讀時數，重播不增加觀看比例。', font=ui_font(size=12),
                      text_color=MUTED, anchor='w').pack(side='left', padx=10)
+        self.report_score = score_option(box)
+        self.report_score.grid(row=4, column=1, sticky='w', padx=(0, 18), pady=(0, 12))
         self.progress = ctk.CTkProgressBar(self, height=4)
         self.progress.set(0)
         footer = ctk.CTkFrame(self, fg_color='transparent')
@@ -159,17 +185,19 @@ class ScormDialog(DialogWindow):
         if Path(target).exists():
             self.status.configure(text='檔名已存在，請另選名稱。')
             return
-        threshold = int(self.threshold.get().rstrip('%'))
+        threshold = selected_threshold(self.threshold)
+        report_score = bool(self.report_score.get())
         self.busy(True)
         self.progress.set(0)
         self.progress.place(relx=.045, rely=1, y=-62, relwidth=.91)
         self.status.configure(text='正在封裝影片與播放器…')
         self.job = ExportJob(lambda report, stop: export_scorm(
-            course, target, title=title, threshold=threshold, progress=report, cancelled=stop))
+            course, target, title=title, threshold=threshold, report_score=report_score,
+            progress=report, cancelled=stop))
         self.after(80, self.poll)
 
     def busy(self, enabled):
-        for control in (self.mp4, self.evercam, self.name, self.threshold, self.export_button):
+        for control in (self.mp4, self.evercam, self.name, self.threshold, self.report_score, self.export_button):
             control.configure(state='disabled' if enabled else 'normal')
         self.close_button.configure(text='取消' if enabled else '關閉')
 

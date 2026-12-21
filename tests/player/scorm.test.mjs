@@ -6,7 +6,7 @@ const require = createRequire(new URL('../../website/package.json', import.meta.
 const {JSDOM} = require('jsdom');
 const script = readFileSync(new URL('../../assets/scorm12.js', import.meta.url), 'utf8');
 
-function lesson(t, state={}, offline=false, threshold=80, duration=100) {
+function lesson(t, state={}, offline=false, threshold=80, duration=100, score=false) {
   const dom = new JSDOM('<main><header></header><video id="course-video"></video></main>',
     {runScripts:'outside-only', pretendToBeVisual:true});
   const w = dom.window, v = w.document.querySelector('video');
@@ -15,7 +15,7 @@ function lesson(t, state={}, offline=false, threshold=80, duration=100) {
   w.performance.now = () => now;
   v.play = () => Promise.resolve();
   Object.defineProperty(v, 'duration', {value:duration});
-  w.VTS_PLAYER_CONFIG = {packageId:'unit', scormThreshold:threshold};
+  w.VTS_PLAYER_CONFIG = {packageId:'unit', scormThreshold:threshold, scormReportScore:score};
   if (!offline) w.API = {
     LMSInitialize:()=> 'true', LMSGetValue:k=> state[k] || '',
     LMSSetValue:(k,val)=> {state[k]=val; return 'true';},
@@ -35,14 +35,94 @@ function lesson(t, state={}, offline=false, threshold=80, duration=100) {
 }
 test('browse and review do not write over student attempts', t=>{
   for (const mode of ['browse','review']) {
-    const a=lesson(t,{'cmi.core.lesson_mode':mode});
+    const a=lesson(t,{'cmi.core.lesson_mode':mode},false,80,100,true);
     a.play(90);
     assert.equal(a.commits(),0);
+    assert.equal(a.state['cmi.core.score.raw'],undefined);
     assert.equal(a.state['cmi.core.lesson_status'],undefined);
     assert.match(a.w.document.body.textContent,/不記錄/);
     a.event('pagehide',a.w);
     assert.equal(a.finishes(),1);
   }
+});
+test('enabled score tracks distinct coverage across replays, seeks, 2x and resume', t=>{
+  const state={};
+  const a=lesson(t,state,false,80,100,true);
+  assert.equal(state['cmi.core.score.raw'],undefined);
+  a.v.playbackRate=2;
+  a.play(20); a.seek(0); a.play(20); a.seek(98); a.play(1);
+  assert.equal(state['cmi.core.score.raw'],'42');
+  assert.equal(state['cmi.core.score.min'],'0');
+  assert.equal(state['cmi.core.score.max'],'100');
+  assert.equal(state['cmi.core.lesson_status'],'incomplete');
+  a.event('pagehide',a.w);
+  const b=lesson(t,state,false,80,100,true);
+  b.seek(40); b.play(38);
+  assert.equal(state['cmi.core.score.raw'],'80');
+  assert.equal(state['cmi.core.lesson_status'],'completed');
+  b.play(20);
+  assert.equal(state['cmi.core.score.raw'],'100');
+});
+test('score never rounds a partial viewing up to the completion threshold',t=>{
+  const a=lesson(t,{},false,80,100,true);
+  a.play(79); a.event('playing'); a.advance(990); a.v.currentTime=79.99; a.event('pause');
+  assert.equal(a.state['cmi.core.score.raw'],'79');
+  assert.equal(a.state['cmi.core.lesson_status'],'incomplete');
+  Object.defineProperty(a.w.document,'hidden',{value:true});
+  a.event('visibilitychange',a.w.document); a.play(5);
+  assert.equal(a.state['cmi.core.score.raw'],'79');
+});
+test('a rejected grade still commits progress and can retry without additional playback',t=>{
+  const a=lesson(t,{},false,80,100,true);
+  const set=a.w.API.LMSSetValue;
+  a.w.API.LMSSetValue=(k,v)=>k==='cmi.core.score.raw'?'false':set(k,v);
+  const before=a.commits();
+  a.play(80);
+  assert.ok(a.commits()>before);
+  assert.equal(a.state['cmi.core.lesson_status'],'completed');
+  assert.match(a.w.document.body.textContent,/成績未同步/);
+  a.w.API.LMSSetValue=set;
+  a.event('pagehide',a.w);
+  assert.equal(a.state['cmi.core.score.raw'],'80');
+});
+test('untargeted lessons display cumulative foreground time and grade without marking complete',t=>{
+  const state={'cmi.core.total_time':'01:59:58.50','cmi.core.lesson_status':'not attempted'};
+  const a=lesson(t,state,false,null,10,true);
+  const bar=a.w.document.querySelector('header');
+  assert.match(bar.textContent,/累積閱讀 01:59:58/);
+  a.v.playbackRate=2;
+  a.play(5);
+  assert.match(bar.textContent,/已觀看 100%/);
+  assert.match(bar.textContent,/累積閱讀 02:00:03/);
+  assert.doesNotMatch(bar.textContent,/目標|已完成|未完成/);
+  assert.equal(state['cmi.core.score.raw'],'100');
+  assert.equal(state['cmi.core.lesson_status'],'incomplete');
+  assert.equal(state['cmi.core.exit'],'suspend');
+  a.seek(0); a.play(2);
+  assert.match(bar.textContent,/累積閱讀 02:00:05/);
+  assert.equal(state['cmi.core.session_time'],'0000:00:07.00');
+  assert.equal(state['cmi.core.total_time'],'01:59:58.50');
+});
+test('a resumed lesson counts prior time once and reports just the current session', t=>{
+  const a=lesson(t,{},false,null);
+  a.play(12); a.event('pagehide',a.w);
+  for(const prior of ['0000:00:12.00','', 'malformed']){
+    const b=lesson(t,{...a.state,'cmi.core.total_time':prior},false,null);
+    b.w.document.querySelector('button').click();
+    b.play(5);
+    assert.match(b.w.document.querySelector('header').textContent,/累積閱讀 00:00:17/);
+    assert.equal(b.state['cmi.core.session_time'],'0000:00:05.00');
+    assert.equal(b.state['cmi.core.score.raw'],undefined);
+    assert.ok(b.state['cmi.suspend_data'].length<=4096);
+  }
+});
+test('time display updates during playback even when rounded coverage stays unchanged',t=>{
+  const a=lesson(t,{},false,null,7200);
+  a.event('playing'); a.advance(2000); a.v.currentTime=2; a.event('timeupdate');
+  assert.match(a.w.document.querySelector('header').textContent,/累積閱讀 00:00:02/);
+  Object.defineProperty(a.w.document,'hidden',{value:true});
+  a.event('visibilitychange',a.w.document); a.play(10);
+  assert.match(a.w.document.querySelector('header').textContent,/累積閱讀 00:00:02/);
 });
 test('callback jitter must not progressively undercount foreground time',t=>{
   const a=lesson(t);
@@ -64,6 +144,29 @@ test('resuming a short film does not introduce gaps through rounding',t=>{
   assert.equal(b.v.currentTime,1.006);
   b.play(8); b.event('playing'); b.advance(994); b.v.currentTime=10; b.event('ended');
   assert.equal(b.state['cmi.core.lesson_status'],'completed');
+});
+test('resume seeks can advance before seeked without losing the final point',t=>{
+  const a=lesson(t,{},false,100,10,true);
+  a.play(2); a.event('pagehide',a.w);
+  const b=lesson(t,a.state,false,100,10,true);
+  b.w.document.querySelector('button').click();
+  b.event('seeking'); b.event('waiting');
+  b.v.currentTime=2.005; b.event('seeked'); b.event('playing');
+  b.advance(995); b.v.currentTime=3; b.event('timeupdate');
+  b.play(7);
+  assert.equal(b.state['cmi.core.score.raw'],'100');
+  assert.equal(b.state['cmi.core.lesson_status'],'completed');
+});
+test('manual seeks after resuming never receive credit for a short gap',t=>{
+  const a=lesson(t,{},false,100,10,true);
+  a.play(2); a.event('pagehide',a.w);
+  const b=lesson(t,a.state,false,100,10,true);
+  b.w.document.querySelector('button').click();
+  b.seek(2); b.seek(2.05);
+  b.event('playing'); b.advance(950); b.v.currentTime=3; b.event('timeupdate');
+  b.play(7);
+  assert.equal(b.state['cmi.core.score.raw'],'99');
+  assert.equal(b.state['cmi.core.lesson_status'],'incomplete');
 });
 test('progress stays current between commits and exposes a labelled meter',t=>{
   const a=lesson(t);

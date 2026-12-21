@@ -54,16 +54,16 @@ export function renderHome() {
   '<div class="hero-actions"><a class="button button-primary" data-release-platform="windows-portable" href="' + latest + '">下載 Windows 免安裝版</a><a class="button button-primary" data-release-platform="windows-setup" href="' + latest + '">下載 Windows 安裝版</a><a class="button button-secondary" data-release-platform="macos" href="' + latest + '">下載 macOS 版</a></div>' +
   '<p class="home-download-note">安裝版通常啟動較快：執行環境在安裝時一次展開，之後開啟不必像免安裝版一樣重新解壓。</p>' +
   '<div class="home-hero-links"><a href="#quickstart">看快速上手 →</a><a href="' + latest + '">版本更新內容 ↗</a></div><ul class="home-trust" aria-label="工具特色"><li>免費・開放原始碼</li><li>本機轉錄</li><li>無顯卡也能用</li></ul></div>' +
-  '<figure class="home-hero-visual"><div class="preview-label"><span>你的字幕工作台</span><span>DESKTOP APP</span></div>' + imageLink('screenshot_main.png', 'Video to Subtitle 主畫面，顯示影片清單與轉錄設定', '', true) + '<figcaption><span>v2.12.0 主操作介面 · Linux 示範</span><span>點擊圖片放大 ↗</span></figcaption></figure>' +
+  '<figure class="home-hero-visual"><div class="preview-label"><span>你的字幕工作台</span><span>DESKTOP APP</span></div>' + imageLink('screenshot_main.png', 'Video to Subtitle 主畫面，顯示影片清單與轉錄設定', '', true) + '<figcaption><span>v2.12.1 主操作介面 · Linux 示範</span><span>點擊圖片放大 ↗</span></figcaption></figure>' +
 '</div><div class="container home-output-line"><span class="output-label">從一段影片開始</span><span>影片／音訊</span>' + icon('arrow') + '<span>字幕初稿</span>' + icon('arrow') + '<span>人工校對</span>' + icon('arrow') + '<span>字幕檔／網頁教材</span></div></section>' +
-'<section class="container home-update player-update" aria-labelledby="release-title"><div><p class="section-kicker">v2.12.0 · Moodle 教材</p><h2 id="release-title">一次匯出整批課程，<br>網頁與教材包都備齊。</h2>' +
+'<section class="container home-update player-update" aria-labelledby="release-title"><div><p class="section-kicker">v2.12.1 · Moodle 教材</p><h2 id="release-title">看了多久、看了多少，<br>一眼掌握學習進度。</h2>' +
 '<p>開啟 <strong>網頁播放器 → 批次匯出教材</strong>，拖入影片或資料夾，選「兩者都要」。每支影片都會產生 HTML 網頁和 SCORM 1.2 ZIP，保留多語字幕和 EverCam 章節。</p>' +
-'<p>將 ZIP 上傳到 Moodle 的 SCORM 活動，學生就能接續上次的進度。預設看過 80% 的內容即回報完成，重播同一段只增加播放時間。</p>' +
+'<p>將 ZIP 上傳到 Moodle 的 SCORM 活動，學生就能接續上次的進度。畫面顯示累積閱讀時數和觀看比例。重播只累計時間。預設不設完成門檻，老師可選擇依觀看比例計分。</p>' +
 '<a class="home-inline-link" href="' + chapter('批次匯出教材') + '">查看匯出與 Moodle 上傳步驟 ' + icon('arrow') + '</a></div>' +
-'<figure>' + imageLink('screenshot_batch.png', '批次匯出 HTML 與 SCORM 1.2，設定整批影片的完成門檻') + '<figcaption>批次匯出教材 · 點擊圖片放大</figcaption></figure></section>' +
+'<figure>' + imageLink('screenshot_batch.png', '批次匯出 HTML 與 SCORM 1.2，可選擇依觀看比例回報 Moodle 成績') + '<figcaption>批次匯出教材 · 點擊圖片放大</figcaption></figure></section>' +
 '<section class="container home-editor-preview home-mcp" aria-label="AI 協作操作預覽"><figure>' + imageLink('screenshot_mcp_jobs.png', 'AI 工作狀態顯示課程檔名、完成摘要、語言與成果位置') + '<figcaption>AI 工作狀態 · 示範資料 · 點擊放大</figcaption></figure>' +
 '<div><p class="section-kicker">AI WORKFLOW / MCP</p><h2>用一句話，製作多語教材。</h2><p>透過「AI 工具連接」，可請 Codex、Claude、Gemini CLI 或 Antigravity 查詢已下載模型、呼叫本機轉錄，再分批翻譯、匯出網頁或打包 SCORM 教材。</p>' +
-'<p>例如「用 large-v3-turbo 產生繁體中文字幕，校對後翻譯成英文和越南文，保留時間軸並匯出 SCORM 1.2 教材，完成門檻設為 80%。」</p>' +
+'<p>例如「用 large-v3-turbo 產生繁體中文字幕，校對後翻譯成英文和越南文，保留時間軸並匯出 SCORM 1.2 教材，不設完成門檻。」</p>' +
 '<p>MCP 預設關閉。啟用後一般模式不需先設定允許資料夾。本機轉錄不會上傳影音，AI 工具可能傳送字幕文字到所選雲端服務，請先確認教材隱私與服務額度。</p><a class="home-inline-link" href="' + routeFor('mcp') + '">設定 AI 工具連接 ' + icon('arrow') + '</a></div></section>' +
 
 '<section class="home-tasks container" aria-labelledby="tasks-title"><div class="home-section-head"><p class="section-kicker">START HERE</p><h2 id="tasks-title">你現在想做什麼？</h2></div><nav class="home-task-list" aria-label="依任務開始">' +
@@ -81,8 +81,8 @@ tasks.map(([name, title, text, href]) => '<a class="home-task" href="' + href + 
 '<article class="home-feature"><span class="feature-index">01 / TRANSCRIBE</span><h3>更有效率地產生字幕</h3><p>CPU／CUDA 預設批次加速，將同一支影片的多段語音一起辨識；音訊重複利用，減少重試開銷。</p><ul><li>批次大小自動估算，也可手動或關閉</li><li>記憶體不足自動縮小，品質異常回退</li><li>MLX 顯示辨識進度，可選用分段批次</li></ul><a class="home-inline-link" href="' + chapter('批次加速-試用') + '">認識轉錄功能 ' + icon('arrow') + '</a></article>' +
 '<article class="home-feature"><span class="feature-index">02 / REVIEW</span><h3>先找到需要確認的句子</h3><p>依模型低信心、疑似重複及時間軸問題標記待校對字幕；只提供線索，不自動刪改。</p><ul><li>待校對數量、篩選與所選原因</li><li>聽音核對，再用 Ctrl+S／⌘S 儲存</li><li>信心值不是正確率，未標記也需核對</li></ul><a class="home-inline-link" href="' + chapter('字幕校對器') + '">認識校對器 ' + icon('arrow') + '</a></article>' +
 '<article class="home-feature"><span class="feature-index">03 / PRESENT</span><h3>整理網頁教材</h3><p>一般 MP4 開頁直接顯示逐字稿，EverCam 保留章節分頁；兩者共用閱讀設定、鍵盤導覽與逐字稿下載。</p><ul><li>雙語字幕、搜尋與跟隨播放</li><li>字級、行距及高對比設定</li><li>HTML／TXT 逐字稿下載</li></ul><div class="feature-links"><a href="' + chapter('一般-mp4-字幕匯出網頁') + '">一般 MP4 →</a><a href="' + chapter('evercam-數位課程') + '">EverCam 課程 →</a></div></article></div>' +
-'<div class="home-editor-preview"><figure>' + imageLink('screenshot_editor.png', '字幕校對器與影音同步播放器') + '<figcaption>v2.12.0 字幕校對器 · 點擊圖片放大</figcaption></figure><div><p class="section-kicker">THE HUMAN TOUCH</p><h3>AI 先打底，<br>你把關最後一句。</h3><p>自動字幕仍可能誤判。發布前，請特別核對人名、數字、專有名詞與字幕時間。</p><a class="home-inline-link" href="' + chapter('編輯時間與文字') + '">看看如何校對 ' + icon('arrow') + '</a></div></div>' +
-'<p class="home-capture-note">以上桌面程式畫面為 v2.12.0 在 Linux 虛擬顯示環境擷取，使用示範教材與 AI 工作資料。Windows／macOS 的字型與視窗外觀可能略有差異。</p></section>' +
+'<div class="home-editor-preview"><figure>' + imageLink('screenshot_editor.png', '字幕校對器與影音同步播放器') + '<figcaption>v2.12.1 字幕校對器 · 點擊圖片放大</figcaption></figure><div><p class="section-kicker">THE HUMAN TOUCH</p><h3>AI 先打底，<br>你把關最後一句。</h3><p>自動字幕仍可能誤判。發布前，請特別核對人名、數字、專有名詞與字幕時間。</p><a class="home-inline-link" href="' + chapter('編輯時間與文字') + '">看看如何校對 ' + icon('arrow') + '</a></div></div>' +
+'<p class="home-capture-note">以上桌面程式畫面為 v2.12.1 在 Linux 虛擬顯示環境擷取，使用示範教材與 AI 工作資料。Windows／macOS 的字型與視窗外觀可能略有差異。</p></section>' +
 
 '<section class="home-faq" id="faq"><div class="container home-faq-layout"><div class="home-section-head"><p class="section-kicker">GOOD TO KNOW</p><h2>開始前，<br>你可能想問。</h2><p>先解決常見疑問。<br>完整設定與排解方式，留在手冊。</p><a class="home-inline-link" href="' + chapter('常見問題') + '">更多疑難排解 ' + icon('arrow') + '</a></div><div class="home-questions">' + questions + '</div></div></section>' +
 
