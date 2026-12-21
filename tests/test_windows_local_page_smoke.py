@@ -80,6 +80,27 @@ class WindowsLocalPageSmokeTests(unittest.TestCase):
             self.assertFalse(any('index.html' in arg for arg in args))
             self.assertFalse(smoke._is_browser_page(window['title'], 'msedge.exe', 'VTS_LOCAL_PAGE_1234'))
 
+    def test_warmup_retries_a_lost_handoff_after_previous_window_closed(self):
+        smoke = self.module()
+        with tempfile.TemporaryDirectory() as tmp:
+            browser = Path(tmp) / 'Microsoft/Edge/Application/msedge.exe'
+            browser.parent.mkdir(parents=True)
+            browser.touch()
+            window = {'process_name': 'msedge.exe', 'hwnd': 42, 'title': 'New tab'}
+            launches = []
+            def start(command, **kwargs):
+                launches.append(command)
+                return SimpleNamespace(pid=len(launches), poll=lambda: 0)
+            desktop = SimpleNamespace(windows=lambda: [] if len(launches) == 1 else [window],
+                                      responsive=lambda hwnd: True)
+            with patch.dict(smoke.os.environ, {'ProgramFiles(x86)': tmp}), patch.object(
+                    smoke.subprocess, 'Popen', side_effect=start), patch.object(
+                    smoke.time, 'sleep'), patch.object(smoke.time, 'monotonic', side_effect=range(100)):
+                metadata, _ = smoke._warm_edge(desktop)
+            self.assertTrue(metadata['window_ready'])
+            self.assertEqual(len(launches), 2)
+            self.assertTrue(all(cmd[-1] == 'about:blank' for cmd in launches))
+
     def test_browser_inherits_runner_profile_with_python_removed(self):
         smoke = self.module()
         self.assertTrue(hasattr(smoke, '_local_page_environment'),

@@ -151,18 +151,24 @@ def _warm_edge(desktop):
             # Wait for a live window before handing the local page to ShellExecute.
             command = [str(executable), '--no-first-run', '--no-default-browser-check',
                        '--new-window', 'about:blank']
-            process = subprocess.Popen(command, cwd=executable.parent,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            deadline = time.monotonic() + 30
-            ready = False
-            while time.monotonic() < deadline:
-                if any(window['process_name'].lower() == 'msedge.exe' and
-                       desktop.responsive(window['hwnd']) for window in desktop.windows()):
-                    ready = True
+            # The previous smoke closes its own Edge window. A launch handed
+            # to that exiting process can return 0 without opening a window.
+            # Retry only the blank warmup, never the application's HTML launch.
+            for attempt in range(2):
+                process = subprocess.Popen(command, cwd=executable.parent,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                deadline = time.monotonic() + 30
+                ready = False
+                while time.monotonic() < deadline:
+                    if any(window['process_name'].lower() == 'msedge.exe' and
+                           desktop.responsive(window['hwnd']) for window in desktop.windows()):
+                        ready = True
+                        break
+                    time.sleep(0.25)
+                if ready or process.poll() is None:
                     break
-                time.sleep(0.25)
             return {'executable': str(executable), 'pid': process.pid,
-                    'window_ready': ready,
+                    'window_ready': ready, 'attempts': attempt + 1,
                     'returncode_after_warmup': process.poll(),
                     'arguments': command[1:]}, process
     return {'available': False}, None
