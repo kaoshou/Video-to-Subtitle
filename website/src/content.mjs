@@ -56,9 +56,9 @@ export function renderHome() {
   '<div class="home-hero-links"><a href="#quickstart">看快速上手 →</a><a href="' + latest + '">版本更新內容 ↗</a></div><ul class="home-trust" aria-label="工具特色"><li>免費・開放原始碼</li><li>本機轉錄</li><li>無顯卡也能用</li></ul></div>' +
   '<figure class="home-hero-visual"><div class="preview-label"><span>你的字幕工作台</span><span>DESKTOP APP</span></div>' + imageLink('screenshot_main.png', 'Video to Subtitle 主畫面，顯示影片清單與轉錄設定', '', true) + '<figcaption><span>v2.12.1 主操作介面 · Linux 示範</span><span>點擊圖片放大 ↗</span></figcaption></figure>' +
 '</div><div class="container home-output-line"><span class="output-label">從一段影片開始</span><span>影片／音訊</span>' + icon('arrow') + '<span>字幕初稿</span>' + icon('arrow') + '<span>人工校對</span>' + icon('arrow') + '<span>字幕檔／網頁教材</span></div></section>' +
-'<section class="container home-update player-update" aria-labelledby="release-title"><div><p class="section-kicker">v2.12.1 · Moodle 教材</p><h2 id="release-title">看了多久、看了多少，<br>一眼掌握學習進度。</h2>' +
+'<section class="container home-update player-update" aria-labelledby="release-title"><div><p class="section-kicker">v2.12.2 · Moodle 教材</p><h2 id="release-title">哪一段還沒看？<br>按「補看」就能接著播。</h2>' +
 '<p>開啟 <strong>網頁播放器 → 批次匯出教材</strong>，拖入影片或資料夾，選「兩者都要」。每支影片都會產生 HTML 網頁和 SCORM 1.2 ZIP，保留多語字幕和 EverCam 章節。</p>' +
-'<p>將 ZIP 上傳到 Moodle 的 SCORM 活動，學生就能接續上次的進度。畫面顯示累積閱讀時數和觀看比例。重播只累計時間。預設不設完成門檻，老師可選擇依觀看比例計分。</p>' +
+'<p>將 ZIP 上傳至 Moodle 的 SCORM 活動，學生就能從觀看軌跡找出漏看的片段，展開「紀錄」查看累積閱讀時數、觀看比例和同步狀態。老師可選擇依觀看比例計分。</p>' +
 '<a class="home-inline-link" href="' + chapter('批次匯出教材') + '">查看匯出與 Moodle 上傳步驟 ' + icon('arrow') + '</a></div>' +
 '<figure>' + imageLink('screenshot_batch.png', '批次匯出 HTML 與 SCORM 1.2，可選擇依觀看比例回報 Moodle 成績') + '<figcaption>批次匯出教材 · 點擊圖片放大</figcaption></figure></section>' +
 '<section class="container home-editor-preview home-mcp" aria-label="AI 協作操作預覽"><figure>' + imageLink('screenshot_mcp_jobs.png', 'AI 工作狀態顯示課程檔名、完成摘要、語言與成果位置') + '<figcaption>AI 工作狀態 · 示範資料 · 點擊放大</figcaption></figure>' +
