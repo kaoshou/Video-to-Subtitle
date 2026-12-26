@@ -282,6 +282,30 @@ class ReviewProgressGUI(unittest.TestCase):
         self.assertFalse(editor.winfo_exists())
         self.assertEqual(self.path.read_bytes(), original)
 
+    def test_editor_keeps_vtt_metadata_and_handles_unreadable_input(self):
+        file = self.path.with_suffix('.vtt')
+        original = (b'\xef\xbb\xbfWEBVTT\r\n\r\nNOTE intro\r\n\r\nclip-1\r\n'
+                    b'00:00.000 --> 00:02.000 align:start\r\nHello\r\n')
+        file.write_bytes(original)
+        editor = self.desktop.SubtitleEditorWindow(self.root, str(file))
+        self.root.update()
+        self.assertTrue(editor.save_subtitle())
+        self.assertEqual(file.read_bytes(), original)
+        editor._select_tree_row(0)
+        editor.txt_item_editor.insert('end', ' world')
+        self.assertTrue(editor.save_subtitle())
+        self.assertIn('NOTE intro\n\nclip-1\n00:00.000 --> 00:02.000 align:start\nHello world',
+                      file.read_text(encoding='utf-8'))
+        editor.destroy()
+        file.write_bytes(b'1\n00:00:01,000 -->\ntext\n')
+        invalid = self.desktop.SubtitleEditorWindow(self.root, str(file))
+        self.assertTrue(invalid.is_raw_mode)
+        self.assertIn('text', invalid._current_content())
+        invalid.destroy()
+        with patch.object(self.desktop.messagebox, 'showerror') as error:
+            self.desktop.SubtitleEditorWindow(self.root, str(file.with_name('missing.vtt')))
+            error.assert_called_once()
+
     def test_raw_and_txt_edits_track_save_state_and_keep_timeline(self):
         editor = self.editor()
         editor._toggle_raw_mode()

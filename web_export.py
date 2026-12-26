@@ -130,7 +130,7 @@ def prepare_poster(path):
     if Path(path).suffix.lower() not in ('.png', '.jpg', '.jpeg'):
         raise ValueError('封面只接受 PNG／JPEG')
     raw = read_bounded(path, 20 * 1024 * 1024)
-    with Image.open(BytesIO(raw)) as image:
+    with Image.open(BytesIO(raw), formats=("PNG", "JPEG")) as image:
         if image.format not in ('PNG', 'JPEG') or image.width * image.height > 25_000_000:
             raise ValueError('封面格式無效或超過 2,500 萬像素')
         image.load()

@@ -26,7 +26,7 @@ from ui_windows import DialogWindow, show_dialog
 # Import core logic from transcriber.py
 from transcriber import (
     SubtitleTranscriber, check_model_downloaded, download_model_with_progress,
-    inspect_model_cache, effective_model_cache_root,
+    inspect_model_cache, effective_model_cache_root, is_direct_model_directory,
     MODEL_INFO, CorruptedModelError, ModelCacheAccessError, clear_model_cache,
     ensure_ffmpeg_path, check_ffmpeg_available, require_traditional_converter,
     TraditionalChineseConversionError
@@ -63,34 +63,36 @@ def setup_ssl_certificates():
 
 setup_ssl_certificates()
 
+UPDATE_REPO = "kaoshou/Video-to-Subtitle"
+UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/"
+UPDATE_PAGE = f"https://github.com/{UPDATE_REPO}/releases/latest"
+
+
 def safe_urlopen(req, timeout=5):
-    """
-    安全發送 HTTP/HTTPS 請求，針對 macOS 憑證缺失環境提供智慧容錯降級。
-    """
+    """Updates are optional. Never downgrade TLS or follow redirects."""
+    import re
     import ssl
     import urllib.request
-    
-    ctx = None
-    try:
-        import certifi
-        ctx = ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        try:
-            ctx = ssl.create_default_context()
-        except Exception:
-            ctx = None
 
-    try:
-        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
-    except Exception as e:
-        err_str = str(e).lower()
-        if "certificate_verify_failed" in err_str or "certificate" in err_str or "ssl" in err_str:
-            try:
-                unverified_ctx = ssl._create_unverified_context()
-                return urllib.request.urlopen(req, timeout=timeout, context=unverified_ctx)
-            except Exception:
-                raise e
-        raise e
+    if not re.fullmatch(re.escape(UPDATE_API) + r"(?:releases/latest|commits/v?[0-9]+\.[0-9]+\.[0-9]+)", req.full_url):
+        raise ValueError("非預期的版本查詢網址。")
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    # setup_ssl_certificates supplies certifi where available. Respect a
+    # configured CA bundle and the platform's standard certificate checks.
+    handler = urllib.request.HTTPSHandler(context=ssl.create_default_context())
+    return urllib.request.build_opener(handler, NoRedirect()).open(req, timeout=timeout)
+
+
+def _update_json(response):
+    limit = 1024 * 1024
+    raw = response.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("更新資訊超過大小限制。")
+    return json.loads(raw)
 
 # --- 嘗試匯入拖曳功能庫 (tkinterdnd2) ---
 try:
@@ -169,7 +171,7 @@ def get_version():
     except Exception as e:
         print(f"DEBUG: Failed to load version from pyproject.toml: {e}")
     
-    return "2.12.2" # Fallback
+    return "2.12.3" # Fallback
 
 # --- 設定外觀 ---
 ctk.set_appearance_mode("System")  # Modes: "System" (standard), "Dark", "Light"
@@ -1097,15 +1099,27 @@ class SubtitleEditorWindow(DialogWindow):
         self._is_syncing_from_video = False
         self._video_visible = True
         
-        # 讀取並解析
+        # Never start an empty editor after a failed read. If the structure
+        # cannot be represented in the table, keep the full source editable.
+        try:
+            original = self._load_file_text(file_path)
+        except (OSError, ValueError) as error:
+            self.destroy()
+            messagebox.showerror("無法開啟字幕", str(error), parent=parent)
+            return
         if self.is_txt:
-            self.raw_content = self._load_file_text(file_path)
+            self.raw_content = original
         else:
-            self.items = self._parse_subtitle(file_path)
+            try:
+                self.items = self._parse_subtitle_text(original)
+            except ValueError:
+                self.is_raw_mode = True
             self.filtered_indices = list(range(len(self.items)))
-            
-        # 建立 UI
+
         self._build_ui()
+        if self.is_raw_mode:
+            self._show_raw_editor(original)
+            self.lbl_stats.configure(text="無法完整解析，請在原始碼中檢查時間格式")
         self._saved_content = self._current_content()
         self._save_state_timer = None
         self._refresh_save_state()
@@ -1166,66 +1180,50 @@ class SubtitleEditorWindow(DialogWindow):
         return f"{h:02d}:{m:02d}:{s:02d}{delim}{rem_ms:03d}"
 
     def _load_file_text(self, path):
-        if not os.path.exists(path): return ""
+        from web_export import read_bounded
+        raw = read_bounded(path, 32 * 1024 * 1024)
+        if b'\x00' in raw:
+            raise ValueError('請選擇 UTF-8 或 Big5 編碼的字幕或文字檔。')
         try:
-            with open(path, "r", encoding="utf-8") as f:
-                return f.read()
+            text = raw.decode('utf-8-sig')
         except UnicodeDecodeError:
-            try:
-                with open(path, "r", encoding="utf-8-sig") as f:
-                    return f.read()
-            except Exception:
-                with open(path, "r", encoding="cp950", errors="ignore") as f:
-                    return f.read()
-        except Exception as e:
-            print(f"Error reading file: {e}")
-            return ""
-
-    def _parse_subtitle(self, file_path):
-        return self._parse_subtitle_text(self._load_file_text(file_path))
+            text = raw.decode('cp950')
+        return text.replace('\r\n', '\n').replace('\r', '\n')
 
     def _parse_subtitle_text(self, raw_text):
-        items = []
-        if not raw_text:
-            return items
-            
-        lines = raw_text.splitlines()
-        i = 0
-        n = len(lines)
-        item_counter = 1
-        
-        while i < n:
-            line = lines[i].strip()
-            if "-->" in line:
-                time_parts = line.split("-->")
-                start_t = time_parts[0].strip()
-                end_t = time_parts[1].strip().split()[0] if len(time_parts) > 1 else ""
-                
-                idx_str = str(item_counter)
-                if i > 0 and lines[i-1].strip().isdigit():
-                    idx_str = lines[i-1].strip()
-                
-                text_lines = []
-                i += 1
-                while i < n:
-                    next_line = lines[i]
-                    if next_line.strip() == "":
-                        break
-                    if "-->" in next_line:
-                        i -= 1
-                        break
-                    text_lines.append(next_line.rstrip('\r\n'))
-                    i += 1
-                    
-                full_text = "\n".join(text_lines).strip()
-                items.append({
-                    "index": idx_str,
-                    "start": start_t,
-                    "end": end_t,
-                    "text": full_text
-                })
-                item_counter += 1
-            i += 1
+        """Keep non-cue WebVTT blocks, identifiers and cue settings on edits."""
+        import re
+        blocks = re.split(r'\n(?:[ \t]*\n)+', raw_text.strip('\ufeff\r\n'))
+        vtt = getattr(self, 'is_vtt', False)
+        header = 'WEBVTT'
+        if vtt and re.match(r'^WEBVTT(?:[ \t\n]|$)', blocks[0]):
+            header = blocks.pop(0)
+            if '-->' in header:
+                raise ValueError('請在 WEBVTT 標頭後加上空行。')
+        time = r'((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})'
+        timing = re.compile(time + r'[ \t]*-->[ \t]*' + time + r'([ \t]+.*)?')
+        items, pending = [], []
+        for block in blocks:
+            if not block.strip():
+                continue
+            lines = block.split('\n')
+            if vtt and re.match(r'^(?:NOTE(?:[ \t]|$)|STYLE$|REGION$)', lines[0].strip()):
+                pending.append(block)
+                continue
+            offset = 0 if '-->' in lines[0] else 1
+            match = timing.fullmatch(lines[offset].strip()) if len(lines) > offset else None
+            if (not match or (offset and not vtt and not lines[0].strip().isdigit())
+                    or any(timing.fullmatch(line.strip()) for line in lines[offset + 1:])):
+                raise ValueError(f'第 {len(items)+1} 段的時間格式或段落分隔有誤，請檢查原始碼。')
+            identifier = lines[0] if offset else ''
+            items.append({
+                'index': identifier.strip() if identifier.strip().isdigit() else str(len(items)+1),
+                'start': match[1], 'end': match[2],
+                'text': '\n'.join(lines[offset + 1:]).strip(),
+                'identifier': identifier, 'settings': match[3] or '', 'before': pending,
+            })
+            pending = []
+        self._vtt_header, self._subtitle_tail = header, pending
         return items
 
     def _build_ui(self):
@@ -1851,7 +1849,7 @@ class SubtitleEditorWindow(DialogWindow):
 
     def _split_current_subtitle(self):
         """在文字游標處拆分當前字幕，依前後字數比例精確劃分時間軸 (Ctrl+K)"""
-        if self.is_txt or self.current_selected_idx is None:
+        if self.is_txt or self.is_raw_mode or self.current_selected_idx is None:
             return
         idx = self.current_selected_idx
         if idx < 0 or idx >= len(self.items):
@@ -1909,6 +1907,7 @@ class SubtitleEditorWindow(DialogWindow):
             "index": str(idx + 2),
             "start": split_time_str,
             "end": orig_end,
+            "settings": cur_item.get("settings", ""),
             "text": right_text
         }
         self.items.insert(idx + 1, new_item)
@@ -1927,7 +1926,7 @@ class SubtitleEditorWindow(DialogWindow):
 
     def _merge_with_next_subtitle(self):
         """將當前字幕與下一條相鄰字幕合併，時間軸與文字自動接合 (Ctrl+J)"""
-        if self.is_txt or self.current_selected_idx is None:
+        if self.is_txt or self.is_raw_mode or self.current_selected_idx is None:
             return
         idx = self.current_selected_idx
         if idx < 0 or idx >= len(self.items) - 1:
@@ -1952,6 +1951,9 @@ class SubtitleEditorWindow(DialogWindow):
         
         # 刪除下一條
         del self.items[idx + 1]
+        if next_item.get("before"):
+            following = self.items[idx+1].setdefault("before", []) if idx+1 < len(self.items) else self._subtitle_tail
+            following[:0] = next_item["before"]
         
         # 重新排序所有條目 (統一為字串格式)
         for i, item in enumerate(self.items):
@@ -2024,8 +2026,13 @@ class SubtitleEditorWindow(DialogWindow):
         """在表格視圖與純文字原始碼視圖之間切換"""
         if self.is_raw_mode:
             # 切回結構化表格模式：先讀取 raw_editor 的內容並重新解析
-            new_raw = self.raw_editor.get("0.0", "end")
-            self.items = self._parse_subtitle_text(new_raw)
+            new_raw = self.raw_editor.get("0.0", "end-1c")
+            try:
+                self.items = self._parse_subtitle_text(new_raw)
+            except ValueError as error:
+                messagebox.showwarning("保留原始碼", str(error), parent=self)
+                return
+            self.current_selected_idx = None
                     
             self.raw_frame.pack_forget()
             self.structured_frame.pack(fill="both", expand=True)
@@ -2033,6 +2040,8 @@ class SubtitleEditorWindow(DialogWindow):
             self.btn_toggle_mode.configure(text="全文原始碼")
             self.header_actions.request_layout()
             self.is_raw_mode = False
+            if hasattr(self, 'lbl_stats'):
+                self.lbl_stats.configure(text=f"(共 {len(self.items)} 筆字幕)")
             
             self._populate_treeview()
             if self.items:
@@ -2040,36 +2049,34 @@ class SubtitleEditorWindow(DialogWindow):
         else:
             # 切換至純文字原始碼模式：先同步當前表格數據生成完整檔案內容
             self._flush_editor_edits()
-            raw_text = self._generate_subtitle_string(self.items)
-            self.raw_editor.delete("0.0", "end")
-            self.raw_editor.insert("0.0", raw_text)
-            
-            self.structured_frame.pack_forget()
-            self.search_bar_frame.pack_forget()
-            self.raw_frame.pack(fill="both", expand=True)
-            self.btn_toggle_mode.configure(text="返回表格校對")
-            self.header_actions.request_layout()
-            self.is_raw_mode = True
+            self._show_raw_editor(self._generate_subtitle_string(self.items))
         self._queue_save_state()
 
+    def _show_raw_editor(self, raw_text):
+        self.is_raw_mode = True
+        self.raw_editor.delete("0.0", "end")
+        self.raw_editor.insert("0.0", raw_text)
+        self.structured_frame.pack_forget()
+        self.search_bar_frame.pack_forget()
+        self.raw_frame.pack(fill="both", expand=True)
+        self.btn_toggle_mode.configure(text="返回表格校對")
+        self.header_actions.request_layout()
+
     def _generate_subtitle_string(self, items):
-        """將 items 轉為完整 SRT / VTT 格式字串"""
-        out = []
-        if self.is_vtt:
-            out.append("WEBVTT\n")
-            for item in items:
-                out.append(f"{item['start']} --> {item['end']}\n{item['text']}\n")
-        else:
-            for idx, item in enumerate(items):
-                idx_str = item.get("index") or str(idx + 1)
-                out.append(f"{idx_str}\n{item['start']} --> {item['end']}\n{item['text']}\n")
-        return "\n".join(out).strip() + "\n"
+        out = [getattr(self, '_vtt_header', 'WEBVTT')] if self.is_vtt else []
+        for idx, item in enumerate(items):
+            out.extend(item.get('before', ()))
+            identifier = item.get('identifier', '') if self.is_vtt else item.get('index') or str(idx + 1)
+            prefix = identifier + '\n' if identifier else ''
+            out.append(f"{prefix}{item['start']} --> {item['end']}{item.get('settings', '')}\n{item['text']}")
+        out.extend(getattr(self, '_subtitle_tail', ()))
+        return '\n\n'.join(out) + '\n'
 
     def _current_content(self):
-        if self.is_txt:
-            return self.txt_editor.get('0.0', 'end').strip() + '\n'
-        if self.is_raw_mode:
-            return self.raw_editor.get('0.0', 'end').strip() + '\n'
+        if self.is_txt or self.is_raw_mode:
+            widget = self.txt_editor if self.is_txt else self.raw_editor
+            text = widget.get('0.0', 'end-1c')
+            return text if text.endswith('\n') else text + '\n'
         return self._generate_subtitle_string(self.items)
 
     def _on_item_modified(self, event=None):
@@ -2112,6 +2119,8 @@ class SubtitleEditorWindow(DialogWindow):
         try:
             self._flush_editor_edits()
             content = self._current_content()
+            if content == getattr(self, '_saved_content', None):
+                return True
             atomic_write_text(self.file_path, content)
             self._saved_content = content
             self._refresh_save_state()
@@ -3424,6 +3433,10 @@ class App(BaseClass):
             current_download_root = None
         
         device = self.device_var.get().strip()
+        try:
+            direct_model = is_direct_model_directory(current_download_root)
+        except OSError:
+            direct_model = False  # Keep per-model access errors visible below.
         
         new_values = []
         matched_item = None
@@ -3432,6 +3445,8 @@ class App(BaseClass):
             inspection = inspect_model_cache(m, download_root=current_download_root, device=device)
             status = {"ready": "已下載", "missing": "未下載", "incomplete": "下載未完成",
                       "unavailable": "無法讀取"}[inspection.state]
+            if direct_model and inspection.state == "ready":
+                status = "自備目錄"
             tag = f" [{status}]"
             item_label = f"{m}{tag}"
             new_values.append(item_label)
@@ -3576,6 +3591,8 @@ class App(BaseClass):
                         self.log(f"快取清理: {clear_msg}")
                         if clear_ok:
                             self.manual_download_model()
+                        else:
+                            messagebox.showwarning("未清除快取", clear_msg, parent=self)
                 self.after(0, _on_corrupted)
                 
             except Exception as e:
@@ -3755,6 +3772,10 @@ class App(BaseClass):
             device = self.device_var.get().strip()
             download_root = self.model_path_var.get().strip() or None
 
+            try:
+                direct_model = is_direct_model_directory(download_root)
+            except OSError:
+                direct_model = False  # inspect_model_cache reports access errors per row.
             for m in self.available_models:
                 row = ctk.CTkFrame(models_scroll, fg_color=SURFACE)
                 row.pack(fill="x", pady=3, padx=5)
@@ -3795,11 +3816,17 @@ class App(BaseClass):
                 
                 status_text = {"ready": "已下載", "missing": "未下載", "incomplete": "下載未完成",
                                "unavailable": "無法讀取"}[inspection.state]
+                if direct_model and is_dl:
+                    status_text = "自備目錄"
                 status_color = ("#1f8b4c", "#2ecc71") if is_dl else "gray"
                 lbl_st = ctk.CTkLabel(row, text=status_text, font=ui_font(size=12, weight="bold"), text_color=status_color, width=70)
                 lbl_st.grid(row=0, column=1, rowspan=2, padx=5, pady=6)
                 model_status_labels[m] = lbl_st
 
+                if direct_model and is_dl:
+                    ctk.CTkLabel(row, text="自備模型，請自行管理", font=ui_font(size=11),
+                                 text_color=MUTED).grid(row=0, column=2, columnspan=2, rowspan=2, padx=10)
+                    continue
                 if is_dl:
                     btn_del = ctk.CTkButton(
                         row, text="清除快取", width=65, height=26, font=ui_font(size=11),
@@ -4156,8 +4183,7 @@ class App(BaseClass):
             self.btn_manual_update.configure(state="disabled", text="檢查中...")
 
         current_version = get_version()
-        repo = "kaoshou/Video-to-Subtitle"
-        url = f"https://api.github.com/repos/{repo}/releases/latest"
+        url = UPDATE_API + "releases/latest"
         
         try:
             import urllib.request
@@ -4167,36 +4193,26 @@ class App(BaseClass):
             # 建立請求，增加 User-Agent 避免被 GitHub 拒絕
             req = urllib.request.Request(url, headers={'User-Agent': 'SubtitleTranscriber-Updater'})
             with safe_urlopen(req, timeout=5) as response:
-                data = json.loads(response.read().decode())
-                
-                latest_version = (data.get("tag_name") or "").replace("v", "")
-                if not latest_version:
-                    latest_version = (data.get("name") or "").replace("v", "")
-                
-                if not latest_version:
-                    if manual: messagebox.showinfo("檢查結果", "暫時無法取得版本資訊，請稍後再試。", parent=getattr(self, 'about_window', self))
+                data = _update_json(response)
+                tag_name = data.get("tag_name") or ""
+                match = re.fullmatch(r"v?([0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8})", tag_name)
+                if not match or data.get("draft") or data.get("prerelease"):
+                    if manual:
+                        messagebox.showinfo("檢查結果", "暫時無法取得正式版本資訊。", parent=getattr(self, 'about_window', self))
                     return
-
-                # 版本比較
-                def version_to_tuple(v):
-                    try:
-                        return tuple(map(int, (re.sub(r'[^0-9.]', '', v).split('.'))))
-                    except:
-                        return (0, 0, 0)
-
-                if version_to_tuple(latest_version) > version_to_tuple(current_version):
-                    release_url = data.get("html_url") or f"https://github.com/{repo}/releases"
+                latest_version = match[1]
+                if tuple(map(int, latest_version.split('.'))) > tuple(map(int, current_version.split('.'))):
+                    release_url = UPDATE_PAGE
                     body = (data.get("body") or "").strip()
-                    tag_name = data.get("tag_name") or f"v{latest_version}"
                     
                     # 智慧 Fallback：若 GitHub Release 未填寫 description (body 為空/None)
                     # 自動透過 Commit API 取得該版本對應之 Commit Message (使用者撰寫之詳細更新說明)
                     if not body:
                         try:
-                            commit_url = f"https://api.github.com/repos/{repo}/commits/{tag_name}"
+                            commit_url = UPDATE_API + "commits/" + tag_name
                             c_req = urllib.request.Request(commit_url, headers={'User-Agent': 'SubtitleTranscriber-Updater'})
                             with safe_urlopen(c_req, timeout=5) as c_resp:
-                                c_data = json.loads(c_resp.read().decode())
+                                c_data = _update_json(c_resp)
                                 c_msg = (c_data.get("commit", {}).get("message") or "").strip()
                                 if c_msg:
                                     body = c_msg
@@ -4236,7 +4252,7 @@ class App(BaseClass):
             
         msg = f"發現新版本：v{latest_version}\n目前版本：v{get_version()}\n\n是否要前往下載新版本？\n\n【更新說明】\n{display_body}"
         if messagebox.askyesno("軟體更新提示", msg, parent=parent):
-            webbrowser.open_new(url)
+            webbrowser.open_new(UPDATE_PAGE)
 
     def on_check_zhtw(self):
         if self.zh_tw_var.get() and self.translate_en_var.get():
@@ -4664,6 +4680,8 @@ class App(BaseClass):
                         if clear_ok:
                             messagebox.showinfo("已清理快取", "損毀的快取檔案已清除！\n請再次點擊「開始轉錄」即可重新下載並轉錄。")
                             self.refresh_model_menu(preferred_model=err.model_size)
+                        else:
+                            messagebox.showwarning("未清除快取", clear_msg, parent=self)
                 self.after(0, _handle_corrupted)
                 return
             except Exception as e:
@@ -5048,7 +5066,7 @@ class App(BaseClass):
         evercam_projects = {}
         for f_path in files:
             is_ec, c_dir = evercam.detect_evercam_project(f_path)
-            if is_ec and c_dir not in evercam_projects:
+            if is_ec and f_path.lower().endswith((".srt", ".vtt")) and c_dir not in evercam_projects:
                 evercam_projects[c_dir] = f_path
         opencam_projects = opencam.completed_projects(files, sources)
 
@@ -5316,7 +5334,7 @@ class App(BaseClass):
                     export_button.pack(side='left', padx=2)
 
             # 按鈕 4 (若為 EverCam 專案)：EverCam網頁轉換 (質感翡翠綠特色按鈕)
-            if is_ec_row:
+            if is_ec_row and f_path.lower().endswith((".srt", ".vtt")):
                 btn_row_ec = ctk.CTkButton(
                     btn_group, text="EverCam網頁轉換", width=110, height=26, font=ui_font(size=11, weight="bold"),
                     fg_color=ACCENT, hover_color=HOVER, text_color="white",

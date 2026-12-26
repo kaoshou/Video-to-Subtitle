@@ -11,7 +11,7 @@ const script = readFileSync(new URL('../../assets/scorm12.js', import.meta.url),
 // Moodle updates its delta cache before it learns whether the network request succeeded.
 // Repeating an identical LMSSetValue on retry therefore does not send it again.
 async function open(t, {db={}, cache={}, student='learner-A', score=false, mode='normal',
-                        id='unit', deny=false, refuseObjective=false, locks}={}) {
+                        id='unit', threshold=null, deny=false, refuseObjective=false, locks}={}) {
   const dom = new JSDOM('<main><header></header><video id="course-video"></video></main>',
     {url:'https://campus.example/', runScripts:'outside-only', pretendToBeVisual:true});
   const w=dom.window, v=w.document.querySelector('video');
@@ -30,7 +30,7 @@ async function open(t, {db={}, cache={}, student='learner-A', score=false, mode=
   w.setInterval=(f,ms)=>clocks.push({f,ms});
   v.play=()=>Promise.resolve();
   Object.defineProperty(v,'duration',{value:100});
-  w.VTS_PLAYER_CONFIG={packageId:id,scormThreshold:null,scormReportScore:score,duration:100};
+  w.VTS_PLAYER_CONFIG={packageId:id,scormThreshold:threshold,scormReportScore:score,duration:100};
   const current={...db,'cmi.core.student_id':student,'cmi.core.lesson_mode':mode};
   let sent={...current};
   w.API={
@@ -105,6 +105,55 @@ test('lost commit while paused resends the actual bookmark, not an empty acknowl
   assert.equal(b.db['cmi.objectives.0.score.raw'],'25');
 });
 
+test('a replacement package cannot overwrite a different course checkpoint or grade', async t=>{
+  const a=await open(t,{score:true,threshold:80});
+  a.play(82);
+  const before={...a.db};
+  const replacement=await open(t,{...a,id:'new',score:true});
+  replacement.play(2);replacement.fire('pagehide',replacement.w);
+  assert.match(replacement.text(),/教材.*預覽/);
+  assert.equal(replacement.writes.length,0);
+  assert.deepEqual(a.db,before);
+  const fresh=await open(t,{db:{},id:'new',score:true});
+  fresh.play(2);
+  assert.equal(fresh.db['cmi.core.score.raw'],'2');
+});
+
+test('a lost completion transition remains unconfirmed even when the next score advances', async t=>{
+  const a=await open(t,{score:true,threshold:80});
+  a.play(79);a.net(false,false);a.play(1);a.net(true);a.play(2);
+  assert.equal(a.db['cmi.core.score.raw'],'82');
+  assert.equal(a.db['cmi.core.lesson_status'],'incomplete');
+  assert.match(a.text(),/完成狀態.*待確認/);
+  const b=await open(t,{...a,score:true,threshold:80});
+  assert.equal(b.db['cmi.core.lesson_status'],'completed');
+  assert.match(b.text(),/已完成/);
+});
+
+test('later offline progress survives a saved checkpoint whose response was lost', async t=>{
+  const a=await open(t,{score:true});a.play(15);
+  const submit=a.w.API.LMSCommit;
+  a.w.API.LMSCommit=()=>{submit();return 'false'};
+  a.play(5);a.net(false);a.play(10);
+  assert.equal(a.db['cmi.core.score.raw'],'20');
+  assert.match(a.text(),/已暫存/);
+  const b=await open(t,{...a,score:true});
+  assert.equal(b.db['cmi.core.score.raw'],'30');
+  assert.match(b.text(),/累積閱讀 00:00:30/);
+  assert.equal(Object.keys(a.cache).length,0);
+});
+
+test('a separate device checkpoint outranks unacknowledged uploads even when shorter',async t=>{
+  const a=await open(t);a.play(15);
+  const submit=a.w.API.LMSCommit;
+  a.w.API.LMSCommit=()=>{submit();return 'false'};
+  a.play(5);a.net(false);a.play(10);
+  const other=await open(t,{db:a.db});other.play(2);
+  const restored=await open(t,a);
+  assert.match(restored.text(),/累積閱讀 00:00:22/);
+  assert.equal(Object.keys(a.cache).length,0);
+});
+
 test('five-second local checkpoint survives a crash between LMS saves exactly once',async t=>{
   const a=await open(t);a.play(15);const count=a.writes.length;
   a.play(7,false);
@@ -171,6 +220,7 @@ test('recovery ignores expired or damaged data without losing the LMS copy',asyn
   const [key]=Object.keys(a.cache);
   assert.ok(key);
   for (const damaged of ['{',JSON.stringify({...JSON.parse(a.cache[key]),expires:1}),
+    JSON.stringify({...JSON.parse(a.cache[key]),bits:Buffer.alloc(2500).toString('base64')}),
     JSON.stringify({...JSON.parse(a.cache[key]),bits:'x'.repeat(3336)})]) {
     const b=await open(t,{db:{...a.db},cache:{[key]:damaged}});
     assert.match(b.text(),/累積閱讀 00:00:15/);

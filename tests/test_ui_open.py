@@ -20,6 +20,24 @@ class LocalPageOpen(unittest.TestCase):
         self.page = self.folder / 'index.html'
         self.page.write_text('<!doctype html><title>課程</title>', encoding='utf-8')
 
+    def test_non_html_and_link_targets_are_not_opened(self):
+        m = self.api()
+        other = self.folder / 'notes.txt'
+        other.write_text('not a web page')
+        with patch.object(m.sys, 'platform', 'win32'), \
+                patch.object(m.os, 'startfile', create=True) as launch:
+            with self.assertRaises((ValueError, OSError)):
+                m.launch_local_page(other)
+            launch.assert_not_called()
+            link = self.folder / 'other.html'
+            try:
+                link.symlink_to(self.page)
+            except OSError:
+                self.skipTest('Local symlinks unavailable')
+            with self.assertRaises((ValueError, OSError)):
+                m.launch_local_page(link)
+            launch.assert_not_called()
+
     def test_windows_launches_actual_absolute_filename_not_encoded_file_url(self):
         # Break caught: passing a percent-encoded file URI to Windows' URL
         # association instead of opening the actual exported HTML file.

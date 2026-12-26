@@ -55,6 +55,84 @@ class ServiceFixture(unittest.TestCase):
 
 
 class ServiceTests(ServiceFixture):
+    def test_unwritable_failure_record_does_not_stop_queue_or_replay(self):
+        # The first job cannot save its failure, but the second still has a
+        # normal, authorized job record. No native inference is needed.
+        self.service.close()
+        self.service = self.api.Service(self.state, transcribe_factory=object)
+        request = {'asset_id': self.assets()['lesson.mp4'], 'request_id': 'failed-record'}
+        started, release = threading.Event(), threading.Event()
+        executed = []
+        original_put = self.state._put
+
+        def execute(job):
+            executed.append(job['id'])
+            if len(executed) == 1:
+                started.set()
+                release.wait(self.JOB_TIMEOUT)
+                raise OSError('private source path')
+            raise self.api.MCPError('INVALID_SUBTITLE', 'Second job processed.')
+
+        def fail_first_record(kind, key, data):
+            if kind == 'jobs' and executed and key == executed[0] and data['state'] in ('failed', 'interrupted'):
+                raise OSError('private job path')
+            original_put(kind, key, data)
+
+        with patch.object(self.service, '_execute', side_effect=execute), \
+             patch.object(self.state, '_put', side_effect=fail_first_record):
+            first = self.service.call('start_transcription', request)
+            try:
+                self.assertTrue(started.wait(self.JOB_TIMEOUT))
+                second = self.service.call('start_transcription', dict(request, request_id='next-record'))
+            finally:
+                release.set()
+            self.assertEqual(self.wait_job(second['job_id'])['error']['code'], 'INVALID_SUBTITLE')
+            status = self.service.call('get_job', first)
+            self.assertEqual(status['state'], 'interrupted')
+            self.assertNotIn('private', str(status))
+            work = self.service.call('list_work', {'asset_id': request['asset_id']})
+            item = next(w for w in work['items'] if w.get('job_id') == first['job_id'])
+            self.assertEqual((item['state'], item['next_action']), ('interrupted', 'inspect_result'))
+            self.assertEqual(self.service.call('cancel_job', first)['state'], 'interrupted')
+            self.assertEqual(self.service.call('start_transcription', request), first)
+            self.assertEqual(executed, [first['job_id'], second['job_id']])
+            self.assertTrue(self.service._thread.is_alive())
+        self.service.close()
+        self.service = self.api.Service(self.state)
+        self.assertEqual(self.service.call('get_job', first)['state'], 'interrupted')
+
+    def test_stopped_worker_rejects_jobs_without_creating_queued_records(self):
+        self.service.close()
+        self.service = self.api.Service(self.state, transcribe_factory=object)
+        request = {'asset_id': self.assets()['lesson.mp4'], 'request_id': 'no-worker'}
+        stopped = threading.Thread(target=lambda: None)
+        stopped.start()
+        stopped.join()
+        with patch.object(self.service, '_thread', stopped), self.assertRaises(MCPError) as failure:
+            self.service.call('start_transcription', request)
+        self.assertEqual(failure.exception.code, 'SERVICE_CLOSED')
+        self.assertFalse(self.service.busy)
+        self.assertEqual(self.state.records('jobs'), [])
+
+    def test_error_after_durable_success_does_not_overwrite_result(self):
+        self.service.close()
+        self.service = self.api.Service(self.state, transcribe_factory=object)
+        def published(job):
+            with self.service._job_commit(job) as current:
+                current.update(state='succeeded', stage='complete', result={'cue_count': 2})
+            raise OSError('cleanup failed after commit')
+
+        with patch.object(self.service, '_execute', side_effect=published):
+            accepted = self.service.call('start_transcription',
+                {'asset_id': self.assets()['lesson.mp4'], 'request_id': 'already-published'})
+            deadline = time.monotonic() + self.JOB_TIMEOUT
+            while self.service.busy and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertFalse(self.service.busy)
+        result = self.service.call('get_job', accepted)
+        self.assertEqual(result['state'], 'succeeded')
+        self.assertEqual(result['result']['cue_count'], 2)
+
     def test_diagnostic_records_code_location_without_exception_content(self):
         try:
             raise OSError('private subtitle text and C:/private/media.mp4')

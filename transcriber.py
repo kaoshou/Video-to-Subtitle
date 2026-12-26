@@ -302,6 +302,23 @@ def _inspect_model_directory(path, model_size, device):
             f'模型快取無法通過檢查：{error}\n路徑：{path}\n原有檔案已保留，請檢查檔案或選擇其他模型目錄。')
 
 
+_DIRECT_MODEL_FILES = ('config.json', 'model.bin', 'weights.npz', 'model.safetensors', 'weights.safetensors')
+
+
+def is_direct_model_directory(path):
+    """Identify an explicit local model path, preserving access errors."""
+    if not path:
+        return False
+    path = effective_model_cache_root(path)
+    for name in _DIRECT_MODEL_FILES:
+        try:
+            os.lstat(os.path.join(path, name))
+            return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 def inspect_model_cache(model_size, download_root=None, device='cpu'):
     """Inspect a direct model folder or Hub's current snapshot without network I/O.
 
@@ -313,13 +330,8 @@ def inspect_model_cache(model_size, download_root=None, device='cpu'):
     repo = os.path.join(root, 'models--' + _model_repo_id(clean_size, device).replace('/', '--'))
     try:
         # An explicit folder containing model files is also a supported input.
-        if download_root:
-            try:
-                root_files = os.listdir(root)
-            except FileNotFoundError:
-                root_files = []
-            if any(name in root_files for name in ('config.json', 'model.bin', 'weights.npz', 'model.safetensors', 'weights.safetensors')):
-                return _inspect_model_directory(root, clean_size, device)
+        if is_direct_model_directory(download_root):
+            return _inspect_model_directory(root, clean_size, device)
         try:
             repo_mode = os.stat(repo).st_mode
         except FileNotFoundError:
@@ -341,42 +353,56 @@ def inspect_model_cache(model_size, download_root=None, device='cpu'):
         return ModelCacheInspection('unavailable', repo, f'無法檢查模型快取：{error}\n路徑：{repo}')
 
 
-def clear_model_cache(model_size, download_root=None, device="cpu"):
-    """
-    清除指定模型的本地快取資料夾，以便重新乾淨下載
-    返回 (bool, str) 代表是否成功及說明訊息
-    """
-    clean_size = model_size.split()[0].strip()
-    is_mlx = device in ["mps", "mlx"]
-    if is_mlx:
-        repo_id = MODEL_INFO.get(clean_size, {}).get("mlx_repo", f"mlx-community/whisper-{clean_size}")
+def _remove_model_repository(parent, name, depth=0):
+    """Remove a Hub tree through pinned parents. Snapshot symlinks are leaves."""
+    info = parent.info(name)
+    if info is None or depth > 32:
+        raise OSError(f'快取內容已改變或層級異常：{name}')
+    directory = stat.S_ISDIR(info.st_mode)
+    if directory:
+        with parent.child(name) as child:
+            if child.fd is not None and not os.path.samestat(info, os.fstat(child.fd)):
+                raise OSError(f'快取內容已改變：{name}')
+            entries = child.names()
+            if depth == 0:
+                # A matching basename alone is not proof of Hub ownership.
+                allowed = {'refs', 'snapshots', 'blobs', '.no_exist'}
+                if not entries or not set(entries) <= allowed:
+                    raise OSError('無法確認為受管理的模型快取，請檢查資料夾內容。')
+                for entry in entries:
+                    with child.child(entry):
+                        pass  # All top-level cache namespaces must be real directories.
+            for entry in entries:
+                _remove_model_repository(child, entry, depth + 1)
+    elif depth < 2 or not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
+        raise OSError(f'快取中有非預期的檔案或連結：{name}')
+    current = parent.info(name)
+    if current is None or not os.path.samestat(info, current):
+        raise OSError(f'快取內容已改變：{name}')
+    remove = os.rmdir if directory else os.unlink
+    if parent.fd is not None:
+        remove(name, dir_fd=parent.fd)
     else:
-        import faster_whisper
-        repo_id = faster_whisper.utils._MODELS.get(clean_size) or MODEL_INFO.get(clean_size, {}).get("repo_id", f"Systran/faster-whisper-{clean_size}")
-        
-    cache_dir = effective_model_cache_root(download_root)
-    repo_folder = os.path.join(cache_dir, "models--" + repo_id.replace("/", "--"))
-    
-    deleted = False
-    if os.path.exists(repo_folder):
-        try:
-            shutil.rmtree(repo_folder)
-            deleted = True
-        except Exception as e:
-            return False, f"無法刪除快取資料夾 {repo_folder}: {e}"
-            
-    # 如果 download_root 直接存放 model.bin 與 config.json (獨立目錄模式)
-    if download_root and os.path.isdir(download_root):
-        for f in ["model.bin", "config.json", "tokenizer.json", "vocabulary.txt"]:
-            fp = os.path.join(download_root, f)
-            if os.path.isfile(fp):
-                try:
-                    os.remove(fp)
-                    deleted = True
-                except Exception:
-                    pass
-                    
-    return True, f"已成功清除模型 [{clean_size}] 的快取檔案。"
+        remove(parent._path(name))
+
+
+def clear_model_cache(model_size, download_root=None, device="cpu"):
+    """Only clear a selected, managed Hub cache. Never delete loose model files."""
+    from safe_files import SafeDirectory
+    if not isinstance(model_size, str) or model_size not in MODEL_INFO or device not in ('cpu', 'cuda', 'mlx', 'mps'):
+        return False, '請選擇有效的模型及運算單元。'
+    root = effective_model_cache_root(download_root)
+    repo = 'models--' + _model_repo_id(model_size, device).replace('/', '--')
+    try:
+        with SafeDirectory(root) as cache:
+            if any(cache.info(name) is not None for name in _DIRECT_MODEL_FILES):
+                return False, '此目錄含自備模型檔案，不自動清除。請自行管理或改選模型快取路徑。'
+            if cache.info(repo) is None:
+                return False, f'找不到模型 [{model_size}] 的受管快取。'
+            _remove_model_repository(cache, repo)
+    except (OSError, ValueError) as error:
+        return False, f'無法完整清除模型 [{model_size}] 的快取：{error}'
+    return True, f'已成功清除模型 [{model_size}] 的快取檔案。'
 
 
 def check_model_downloaded(model_size, download_root=None, device="cpu"):

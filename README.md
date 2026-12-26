@@ -14,7 +14,9 @@ Windows 安裝版將執行環境在安裝時一次展開，通常比每次需要
 
 免安裝版下載後先解壓 ZIP，再執行內部的 `VideoToSubtitle.exe`。檔名會標示版本、平台與架構，Windows 安裝程式只提供一份。上方連結皆前往最新正式 Release；[官網下載按鈕](https://kaoshou.github.io/Video-to-Subtitle/)會自動對應最新成品。
 
-## v2.12.2｜在 Moodle 找出漏看的片段，一鍵補看
+## v2.12.3｜保護原始字幕與 Moodle 觀看紀錄
+
+本版改善斷線後的進度恢復，避免新版教材覆蓋舊嘗試。EverCam 更新同名字幕前會備份不同內容的原檔，字幕編輯器也會保留 WebVTT 的位置設定與註解。
 
 在 **網頁播放器 → 批次匯出教材** 加入影片或資料夾，選「兩者都要」，每支影片就會產生一個可分享的 HTML 資料夾和一個可上傳 Moodle 的 SCORM 1.2 ZIP。可沿用同名多語字幕，EverCam 課程也會保留章節。
 
@@ -27,7 +29,7 @@ Windows 安裝版將執行環境在安裝時一次展開，通常比每次需要
 - **AI 工具連接**　可請 AI 校對、翻譯後透過 MCP 直接打包 SCORM 教材。
 - **Apple Silicon**　MLX 會顯示辨識進度，開啟精準時間軸時可重用音訊特徵。可在進階設定啟用分段批次。
 
-[批次匯出教學](docs/USER_GUIDE.zh-TW.md#批次匯出教材) ｜ [學生操作說明](docs/USER_GUIDE.zh-TW.md#找出漏看的片段) ｜ [本次更新說明](docs/releases/v2.12.2.md)
+[批次匯出教學](docs/USER_GUIDE.zh-TW.md#批次匯出教材) ｜ [學生操作說明](docs/USER_GUIDE.zh-TW.md#找出漏看的片段) ｜ [本次更新說明](docs/releases/v2.12.3.md)
 
 ### 雙語字幕與手機閱讀
 

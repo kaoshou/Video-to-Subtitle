@@ -59,14 +59,21 @@
     }
     let learner = '', attempt = '', confirmed = '';
     function segments() { return btoa(String.fromCharCode(...bits)); }
-    function loadSegments(data) {
+    function loadSegments(data, requireSuperset = false) {
         const bytes = atob(data);
         if (bytes.length !== bits.length) throw Error();
+        if (requireSuperset && bits.some((byte, i) => byte & ~bytes.charCodeAt(i))) throw Error();
         for (let i = 0; i < bytes.length; i++) {
             const added = bytes.charCodeAt(i) & ~bits[i];
             bits[i] |= added;
             for (let n = added; n; n &= n - 1) count++;
         }
+    }
+    function readOnly(message) {
+        status.textContent = message;
+        window.addEventListener('pagehide', () => {
+            try { api.LMSFinish(''); } catch { /* read-only */ }
+        }, {once:true});
     }
     let initialized = false;
     try {
@@ -80,11 +87,7 @@
         };
         const mode = read('cmi.core.lesson_mode');
         if (mode === 'browse' || mode === 'review') {
-            status.textContent = (mode === 'browse' ? '預覽' : '複習') + '模式 · 不記錄本次播放';
-            window.addEventListener('pagehide', () => {
-                try { api.LMSFinish(''); } catch { /* read-only */ }
-            }, {once:true});
-            return;
+            return readOnly((mode === 'browse' ? '預覽' : '複習') + '模式 · 不記錄本次播放');
         }
         lessonStatus = read('cmi.core.lesson_status');
         // total_time is read-only and includes previous sessions in this attempt.
@@ -103,6 +106,10 @@
                 attempt = token;
                 confirmed = revision;
             }
+        } else if (/^v[12]:[^:]+:/.test(saved)) {
+            // Re-exporting creates a new package ID. An LMS may retain the
+            // previous attempt, whose coverage and grade belong to that ZIP.
+            return readOnly('教材版本已更換，本次僅供預覽。請從平台開始新嘗試，或請老師建立新活動。');
         }
         try { learner = read('cmi.core.student_id'); } catch { /* optional on some hosts */ }
     } catch {
@@ -141,6 +148,8 @@
         return btoa(String.fromCharCode(...new Uint8Array(digest)));
     }
     let cacheKey = '', cached = '', recovered = false;
+    // A commit may have reached the LMS even if its response never arrived.
+    const pendingRevisions = [];
     const cachePrefix = 'vts.scorm.pending.';
     const lifetime = 7 * 86400000;
     if (!attempt) attempt = nonce();
@@ -164,8 +173,10 @@
                         continue;
                     }
                     if (key !== cacheKey || !confirmed) continue;
-                    // A newer independent LMS checkpoint always wins.
-                    if (data.base !== confirmed || !Number.isFinite(data.seconds) ||
+                    // Only a checkpoint from this backup's own upload history
+                    // may advance its base. Independent LMS writes always win.
+                    const ownUpload = Array.isArray(data.pending) && data.pending.includes(confirmed);
+                    if ((data.base !== confirmed && !ownUpload) || !Number.isFinite(data.seconds) ||
                         data.seconds + .01 < priorSeconds || data.seconds > 35999999.99 ||
                         !Number.isFinite(data.position) || data.position < 0 ||
                         data.position > window.VTS_PLAYER_CONFIG.duration + 1 ||
@@ -173,7 +184,7 @@
                         store.removeItem(key);
                         continue;
                     }
-                    loadSegments(data.bits);
+                    loadSegments(data.bits, true);
                     priorSeconds = Math.max(priorSeconds, data.seconds);
                     location = data.position;
                     recovered = true;
@@ -194,7 +205,7 @@
                     (other.base !== confirmed || other.seconds > priorSeconds + elapsed)) return false;
             }
             const row = JSON.stringify({base:confirmed, expires:Date.now() + lifetime,
-                bits:data || segments(), seconds:priorSeconds + elapsed, position:location});
+                pending:pendingRevisions, bits:data || segments(), seconds:priorSeconds + elapsed, position:location});
             localStorage.setItem(cacheKey, row);
             cached = row;
             return true;
@@ -470,6 +481,7 @@
         if (!details.hidden) renderDetails();
     }
     let retry = 0, uncertain = null, lastSent = null;
+    let lastStatus = lessonStatus, completionUncertain = false;
     let disconnected = navigator.onLine === false;
     function offlineNotice(saved) {
         const message = saved ? '已暫存於本機，尚未同步，連線後自動重試' : '網路中斷，尚未同步，請勿關閉教材';
@@ -480,12 +492,14 @@
         if (finished || !dirty) return;
         if (reachedThreshold()) lessonStatus = 'completed';
         const data = segments();
-        const backedUp = backup(data);
         // Do not let a known offline write consume the LMS delta cache.
-        if (disconnected) return offlineNotice(backedUp);
+        if (disconnected) return offlineNotice(backup(data));
         const seconds = priorSeconds + elapsed;
         const percent = coveragePercent();
         const revision = nonce();
+        pendingRevisions.push(revision);
+        if (pendingRevisions.length > 8) pendingRevisions.shift();
+        const backedUp = backup(data);
         const bookmark = '續播 ' + displayTime(location) + '｜累積閱讀 ' + displayTime(seconds) +
             '｜已觀看 ' + percent + '%' + (retry ? '｜重送 ' + retry : '');
         try {
@@ -507,6 +521,8 @@
             const scored = reportScore();
             if (!ok(api.LMSCommit(''))) throw Error();
             confirmed = revision;
+            pendingRevisions.length = 0;
+            lastStatus = lessonStatus;
             lastUpload = new Date().toLocaleTimeString('zh-TW', {hour12: false});
             retry = 0;
             dirty = !scored;
@@ -516,15 +532,21 @@
             // An unchanged numeric field can still have been omitted from
             // Moodle's retry. Reconcile with the server on the next launch.
             let message = hasThreshold ? (complete() ? '已完成' : '目標 ' + scormThreshold + '%') : '';
-            if (!scored) message = '進度已存，成績未同步';
+            if (completionUncertain) {
+                const extra = !scored || uncertain !== null ? (scormReportScore ? '與成績' : '與觀看比例') : '';
+                message = '完成狀態' + extra + '待確認，請重新開啟教材';
+            } else if (!scored) message = '進度已存，成績未同步';
             else if (uncertain !== null) {
                 message = scormReportScore ? '進度已送出，成績待確認，請重新開啟教材' :
                     '進度已送出，觀看比例待確認，請重新開啟教材';
             }
             if (status.textContent !== message) status.textContent = message;
-            showSync(message || '進度已送出', !scored || uncertain !== null);
+            showSync(message || '進度已送出', !scored || uncertain !== null || completionUncertain);
         } catch {
             retry++;
+            // Moodle's delta cache may omit the same status from every retry.
+            // A later score increase cannot confirm a lost completion change.
+            if (lessonStatus !== lastStatus) completionUncertain = true;
             if (count && lastSent !== percent) uncertain = percent;
             status.textContent = backedUp ? '已暫存於本機，尚未同步，將重試' : '尚未同步，將重試，請勿關閉教材';
             showSync('進度尚未同步', true);

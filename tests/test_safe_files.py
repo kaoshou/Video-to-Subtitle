@@ -104,6 +104,36 @@ class SecurityRegression(unittest.TestCase):
         self.assertVictim()
         self.assertFalse((self.course / 'media.srt').is_symlink())
 
+    def test_empty_vtt_cannot_hide_valid_srt_in_same_language(self):
+        (self.course / 'media.vtt').write_bytes(b'WEBVTT\n')
+        (self.course / 'media.en.vtt').write_bytes(b'WEBVTT\n')
+        (self.course / 'media.en.srt').write_bytes(SRT.encode())
+        ok, msg, payload = evercam.generate_subtitles_data_js(str(self.course))
+        self.assertTrue(ok, msg)
+        self.assertEqual({t['source'] for t in payload['tracks']}, {'media.srt', 'media.en.srt'})
+
+    def test_unreadable_subtitle_stops_deployment_before_writes(self):
+        original = evercam._read_limited
+        def denied(directory, name, *args):
+            if name == 'media.srt':
+                raise PermissionError('media.srt')
+            return original(directory, name, *args)
+        with patch.object(evercam, '_read_limited', side_effect=denied):
+            ok, msg, _ = evercam.deploy_evercam_player(str(self.course))
+        self.assertFalse(ok)
+        self.assertIn('media.srt', msg)
+        self.assertEqual((self.course / 'index.html').read_text(), 'original homepage')
+        self.assertFalse((self.course / 'index.evercam-original.html').exists())
+
+    def test_large_existing_track_stops_deployment_before_first_write(self):
+        with (self.course / 'media.fr.vtt').open('wb') as stream:
+            stream.truncate(evercam.MAX_SUBTITLE_BYTES + 1)
+        ok, msg, _ = evercam.deploy_evercam_player(str(self.course))
+        self.assertFalse(ok)
+        self.assertIn('media.fr.vtt', msg)
+        self.assertEqual((self.course / 'index.html').read_text(), 'original homepage')
+        self.assertFalse((self.course / 'index.evercam-original.html').exists())
+
     def test_deploy_and_redeploy_preserve_backup_and_custom_files(self):
         (self.course / 'css').mkdir()
         (self.course / 'css' / 'custom.css').write_text('custom')
@@ -160,6 +190,40 @@ class SecurityRegression(unittest.TestCase):
         self.assertFalse(evercam.deploy_evercam_player(str(self.course))[0])
         self.assertVictim()
         self.assertEqual((self.course / 'index.html').read_text(), 'original homepage')
+
+    def test_vtt_deployment_keeps_existing_srt_and_uses_the_chosen_track(self):
+        old = self.course / 'media.en.srt'
+        old.write_text(SRT, encoding='utf-8')
+        new = self.course / 'media.en_2.vtt'
+        new.write_text('WEBVTT\n\n00:00:03.000 --> 00:00:04.000\nNew\n', encoding='utf-8')
+        ok, message, _ = evercam.deploy_evercam_player(str(self.course), str(new), 'en')
+        self.assertTrue(ok, message)
+        self.assertEqual(old.read_text(encoding='utf-8'), SRT)
+        self.assertEqual((self.course / 'media.en.vtt').read_bytes(), new.read_bytes())
+        self.assertIn('"text": "New"', (self.course / 'subtitles-data.js').read_text(encoding='utf-8'))
+
+    def test_unsupported_or_empty_subtitles_leave_course_untouched(self):
+        for name in ('invalid.srt', 'notes.txt'):
+            source = self.base / name
+            source.write_text('無時間軸', encoding='utf-8')
+            ok, _, _ = evercam.deploy_evercam_player(str(self.course), str(source), 'en')
+            self.assertFalse(ok)
+            self.assertFalse((self.course / 'media.en.srt').exists())
+            self.assertEqual((self.course / 'index.html').read_text(), 'original homepage')
+
+    def test_replacing_a_named_track_backs_up_previous_and_selects_new_srt(self):
+        target = self.course / 'media.en.srt'
+        target.write_bytes(SRT.encode())
+        (self.course / 'media.en.vtt').write_bytes(b'WEBVTT\n\n00:01.000 --> 00:02.000\nOld\n')
+        source = self.base / 'media.en_2.srt'
+        source.write_bytes(b'1\n00:00:01,000 --> 00:00:02,000\nNew\n')
+        for _ in range(2):
+            ok, message, _ = evercam.deploy_evercam_player(str(self.course), str(source), 'en')
+            self.assertTrue(ok, message)
+        backups = list(self.course.glob('media.en.srt.backup-*'))
+        self.assertEqual([file.read_bytes() for file in backups], [SRT.encode()])
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertIn('"text": "New"', (self.course / 'subtitles-data.js').read_text(encoding='utf-8'))
 
     def test_same_source_and_destination(self):
         target = self.course / 'media.zh-TW.srt'
@@ -262,6 +326,31 @@ class EditorRegression(unittest.TestCase):
         editor._queue_save_state = Mock()
         for name, method in self.methods.items(): setattr(editor, name, method.__get__(editor))
         return editor
+
+    def test_arrow_in_cue_text_is_not_a_timing_line(self):
+        editor = self.editor(is_vtt=False)
+        items = editor._parse_subtitle_text('1\n00:00:00,000 --> 00:00:01,000\nA --> B\nC -->\n')
+        self.assertEqual([item['text'] for item in items], ['A --> B\nC -->'])
+
+    def test_vtt_settings_notes_and_identifiers_survive_text_edit(self):
+        editor = self.editor(is_vtt=True)
+        vtt = ('WEBVTT lesson\n\nSTYLE\n::cue { color: lime; }\n\nNOTE intro\n\nunit-1\n'
+               '00:01.000 --> 00:03.000 line:85% align:start\nhello\n\nNOTE end\n')
+        items = editor._parse_subtitle_text(vtt)
+        items[0]['text'] = 'world'
+        self.assertEqual(editor._generate_subtitle_string(items), vtt.replace('hello', 'world'))
+
+    def test_noop_save_leaves_original_bytes_untouched(self):
+        editor = self.editor(is_txt=True, txt_editor=Mock(get=Mock(return_value='hello\n')),
+                             file_path='document.txt', _saved_content='hello\n')
+        with patch.dict(editor.save_subtitle.__globals__, {'atomic_write_text': Mock(side_effect=AssertionError)}):
+            self.assertTrue(editor.save_subtitle())
+
+    def test_bad_time_keeps_raw_edits_in_place(self):
+        editor = self.editor(is_raw_mode=True, is_vtt=False,
+            raw_editor=Mock(get=Mock(return_value='1\n00:00:01,000 -->\nhello\n')), items=[])
+        editor._toggle_raw_mode()
+        self.assertTrue(editor.is_raw_mode)
 
     def test_memory_preview_no_file_operations(self):
         editor = self.editor(is_raw_mode=True, raw_editor=Mock(get=Mock(return_value=SRT)),

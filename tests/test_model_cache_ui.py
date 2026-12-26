@@ -33,6 +33,15 @@ class ModelCacheUI(unittest.TestCase):
         app.update_download_button_state = lambda: desktop.App.update_download_button_state(app)
         return app
 
+    def test_direct_model_is_distinguished_from_downloads(self):
+        app = self.app()
+        status = SimpleNamespace(state='ready', path='/cache', message='')
+        with patch.object(desktop, 'is_direct_model_directory', return_value=True), \
+                patch.object(desktop, 'inspect_model_cache', return_value=status):
+            desktop.App.refresh_model_menu(app)
+        self.assertEqual(app.model_var.get(), 'medium [自備目錄]')
+        self.assertEqual(app.btn_download_model.configure.call_args.kwargs['text'], '已就緒')
+
     def test_partial_model_is_not_presented_as_never_downloaded(self):
         app = self.app()
         status = SimpleNamespace(state='incomplete', path='/cache/snapshot', message='缺少 tokenizer.json')

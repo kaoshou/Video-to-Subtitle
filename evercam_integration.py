@@ -14,6 +14,15 @@ from safe_files import SafeDirectory
 from datetime import datetime, timezone
 
 SUPPORTED_VIDEO_EXTENSIONS = {".mp4", ".m4v", ".webm", ".mov", ".mkv", ".mp3", ".wav"}
+MAX_SUBTITLE_BYTES = 32 * 1024 * 1024
+
+
+def _read_limited(directory, name, limit=MAX_SUBTITLE_BYTES):
+    with directory.open_read(name) as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"{name} 超過檔案大小限制。")
+    return raw
 
 
 def get_evercam_assets_dir():
@@ -126,8 +135,8 @@ def parse_subtitles_to_cues(subtitle_path):
         return []
     
     # 支援 UTF-8 (含 UTF-8 BOM 自動消除)
-    with open(subtitle_path, "r", encoding="utf-8-sig", errors="replace") as f:
-        content = f.read()
+    with SafeDirectory(os.path.dirname(os.path.abspath(subtitle_path))) as directory:
+        content = _read_limited(directory, os.path.basename(subtitle_path)).decode("utf-8-sig", errors="replace")
         
     return _parse_subtitle_text(content)
 
@@ -182,24 +191,30 @@ def _parse_subtitle_text(content):
 def generate_subtitles_data_js(course_folder):
     try:
         with SafeDirectory(course_folder) as directory:
-            return _generate_subtitles_data_js(course_folder, directory)
+            if not is_evercam_folder(course_folder):
+                raise ValueError(f"指定路徑非合法 EverCam 課程目錄: {course_folder}")
+            payload, script = _compile_subtitles(directory)
+            directory.write_bytes("subtitles-data.js", script)
+            summary = ", ".join(f"{t['language']}({len(t['cues'])}條)" for t in payload['tracks'])
+            return True, f"成功編譯字幕資料 ({summary or '無字幕軌'})", payload
     except (OSError, ValueError) as exc:
         return False, f"字幕資料更新失敗：{exc}", {}
 
 
-def _generate_subtitles_data_js(course_folder, directory):
-    """
-    掃描 EverCam 課程目錄中的所有字幕檔，編譯生成標準 subtitles-data.js
-    支援 media.<lang>.srt, media.<lang>.vtt 以及通用 media.srt / media.vtt
-    回傳: (success: bool, message: str, payload: dict)
-    """
-    if not is_evercam_folder(course_folder):
-        return False, f"指定路徑非合法 EverCam 課程目錄: {course_folder}", {}
+def _compile_subtitles(directory, preferred=None, replacement=None):
+    """Compile all selected tracks, including any pending replacement, before deployment."""
         
     subtitle_pattern = re.compile(r"^media\.([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)\.(srt|vtt)$", re.IGNORECASE)
     generic_pattern = re.compile(r"^media\.(srt|vtt)$", re.IGNORECASE)
     
-    all_files = sorted(directory.names())
+    # An explicitly selected transcription wins, even if an older file in the
+    # other format is present. Otherwise prefer VTT within the same language.
+    names = directory.names()
+    if replacement is not None and preferred not in names:
+        names.append(preferred)
+    all_files = sorted(names, key=lambda n: (
+        n.casefold() != (preferred or "").casefold(), n != preferred,
+        n.lower().endswith('.srt'), n.casefold(), n))
     named_subs = []
     generic_subs = []
     
@@ -213,13 +228,10 @@ def _generate_subtitles_data_js(course_folder, directory):
         if m_gen:
             generic_subs.append(fname)
             
-    # 若已有 zh-TW 具名檔案，generic 不覆蓋；若無則 generic 視為 zh-TW
+    # A valid named track wins. Retain alternatives until we find actual cues.
+    generic = [(name, "zh-TW") for name in generic_subs]
     has_zh_tw = any(lang.lower() == "zh-tw" for _, lang in named_subs)
-    final_sub_list = list(named_subs)
-    
-    if not has_zh_tw and generic_subs:
-        # 取第一個 generic 檔案作為預設繁體中文
-        final_sub_list.insert(0, (generic_subs[0], "zh-TW"))
+    final_sub_list = named_subs + generic if has_zh_tw else generic + named_subs
         
     tracks = []
     used_languages = set()
@@ -229,7 +241,10 @@ def _generate_subtitles_data_js(course_folder, directory):
         if lang_key in used_languages:
             continue  # 同一語言只保留一個
             
-        cues = _parse_subtitle_text(directory.read_bytes(fname).decode('utf-8-sig', errors='replace'))
+        raw = replacement if fname == preferred and replacement is not None else _read_limited(directory, fname)
+        cues = _parse_subtitle_text(raw.decode('utf-8-sig', errors='replace'))
+        if not cues:
+            continue
         
         used_languages.add(lang_key)
         tracks.append({
@@ -256,10 +271,7 @@ def _generate_subtitles_data_js(course_folder, directory):
         f"window.EVERCAM_SUBTITLES = {json.dumps(payload, ensure_ascii=False, indent=2)};\n"
     )
     
-    directory.write_bytes("subtitles-data.js", js_content.encode('utf-8'))
-        
-    track_summary = ", ".join([f"{t['language']}({len(t['cues'])}條)" for t in tracks]) if tracks else "無字幕軌"
-    return True, f"成功編譯字幕資料 ({track_summary})", payload
+    return payload, js_content.encode('utf-8')
 
 
 def deploy_evercam_player(course_folder, source_srt=None, target_lang="zh-TW"):
@@ -288,31 +300,47 @@ def deploy_evercam_player(course_folder, source_srt=None, target_lang="zh-TW"):
             _deploy_assets(assets_dir, directory, check_only=True)
             for name in directory.names():
                 if re.fullmatch(r"media(?:\.[A-Za-z0-9-]+)?\.(?:srt|vtt)", name, re.I):
-                    directory.check_file(name)
-            subtitle = None
+                    info = directory.check_file(name)
+                    if info is not None and info.st_size > MAX_SUBTITLE_BYTES:
+                        raise ValueError(f"{name} 超過檔案大小限制。")
+            subtitle = target_name = backup_name = None
             if source_srt:
+                extension = os.path.splitext(source_srt)[1].lower()
+                if extension not in (".srt", ".vtt"):
+                    raise ValueError("請選擇含時間軸的 SRT 或 VTT 字幕。")
                 canon_lang = _canonical_language(target_lang)
                 if not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", canon_lang):
                     raise ValueError("不合法的字幕語言")
-                target_name = f"media.{canon_lang}.srt"
-                directory.check_file(target_name)
+                target_name = f"media.{canon_lang}{extension}"
+                existing = directory.check_file(target_name)
                 source = os.path.abspath(source_srt)
                 with SafeDirectory(os.path.dirname(source)) as source_dir:
-                    subtitle = source_dir.read_bytes(os.path.basename(source))
+                    subtitle = _read_limited(source_dir, os.path.basename(source))
+                if not _parse_subtitle_text(subtitle.decode("utf-8-sig")):
+                    raise ValueError("未找到有效的字幕時間軸，已保留原有教材。")
+                if existing is not None:
+                    previous = _read_limited(directory, target_name)
+                    if previous == subtitle:
+                        subtitle = None
+                    else:
+                        from uuid import uuid4
+                        backup_name = f"{target_name}.backup-{uuid4().hex}"
+            _, script = _compile_subtitles(directory, target_name, subtitle)
             if directory.check_file("index.html") is not None and backup is None:
-                original = directory.read_bytes("index.html")
+                original = _read_limited(directory, "index.html")
                 sample = original.decode("utf-8", errors="ignore")[:2048]
                 if "evercam-subtitle-player" not in sample and "EVERCAM_SUBTITLES" not in sample:
                     directory.write_bytes("index.evercam-original.html", original, exclusive=True)
             if subtitle is not None:
-                directory.write_bytes(target_name, subtitle)
+                if backup_name:
+                    directory.write_bytes(backup_name, previous, exclusive=True)
+                directory.write_bytes(target_name, subtitle, exclusive=existing is None)
             _deploy_assets(assets_dir, directory)
-            ok, msg, _ = _generate_subtitles_data_js(course_folder, directory)
-            if not ok:
-                return False, msg, ""
+            directory.write_bytes("subtitles-data.js", script)
     except (OSError, ValueError) as exc:
         return False, f"部署中止（課程目錄：{course_folder}）：{exc}", ""
-    return True, "EverCam 字幕播放器部署成功！", os.path.join(course_folder, "index.html")
+    note = f"\n原字幕已備份至 {backup_name}" if backup_name else ""
+    return True, "EverCam 字幕播放器部署成功！" + note, os.path.join(course_folder, "index.html")
 
 
 def _deploy_assets(source, destination, check_only=False):
@@ -422,8 +450,8 @@ def get_course_status(course_folder):
     is_deployed = False
     if os.path.isfile(index_file):
         try:
-            with open(index_file, "r", encoding="utf-8", errors="ignore") as f:
-                head_content = f.read(2048)
+            with SafeDirectory(course_folder) as directory, directory.open_read("index.html") as stream:
+                head_content = stream.read(8192).decode("utf-8", errors="ignore")[:2048]
             if "evercam-subtitle-player" in head_content or "EVERCAM_SUBTITLES" in head_content:
                 is_deployed = True
         except Exception:

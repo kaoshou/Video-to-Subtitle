@@ -167,6 +167,7 @@ class Service:
         self._closed, self._stop = False, threading.Event()
         self._job_clocks = {}
         self._events, self._thread = {}, None
+        self._unrecorded = set()
         self._owner = None
         # Read-only construction remains lazy when no old jobs exist.
         if any(j.get('state') not in _TERMINAL for j in state.records('jobs')):
@@ -534,10 +535,10 @@ class Service:
         for job in self.state.records('jobs'):
             if job.get('asset_id') != asset_id:
                 continue
-            state = job['state']
+            state = self._reported_state(job)
             items.append({'kind': 'job', 'job_id': job['id'], 'job_type': job.get('kind'), 'state': state,
                           'source_id': job.get('result', {}).get('source_id'),
-                          'next_action': 'inspect_result' if state == 'succeeded' else
+                          'next_action': 'inspect_result' if state == 'succeeded' or state != job['state'] else
                           'restart_with_new_request_id' if state in ('failed', 'interrupted', 'cancelled') else 'poll_job'})
         tracks_by_source = {}
         for track in self.state.records('tracks'):
@@ -679,6 +680,8 @@ class Service:
         return result
 
     def _admit(self, kind, asset_id, arguments):
+        if self._thread is not None and not self._thread.is_alive():
+            raise MCPError('SERVICE_CLOSED', 'The worker stopped. Restart the local service before submitting jobs.')
         self._own_worker()
         if len(self._events) >= 16:
             raise MCPError('QUEUE_FULL', 'At most 16 accepted jobs may be pending.')
@@ -776,8 +779,19 @@ class Service:
                                                'report_score': report_score is True,
                                                'completion_threshold': completion_threshold})
 
+    def _reported_state(self, job):
+        # A terminal record may already have been published before an I/O
+        # error. Never contradict it or replay a possibly completed export.
+        if job['id'] in self._unrecorded and job['state'] not in _TERMINAL:
+            return 'interrupted'
+        return job['state']
+
     def _get_job(self, job_id):
         job = self.state.get('jobs', job_id)
+        if self._reported_state(job) != job['state']:
+            return {'job_id': job_id, 'state': 'interrupted',
+                    'error': {'code': 'JOB_INTERRUPTED',
+                              'message': 'Could not save final job status. Check local storage and existing output before retrying.'}}
         result = {k: job[k] for k in ('state', 'stage', 'error', 'progress', 'created_at',
                                     'started_at', 'finished_at', 'elapsed_seconds', 'worker_diagnostic') if k in job}
         result['job_id'] = job_id
@@ -798,6 +812,9 @@ class Service:
         return result
 
     def _cancel_job(self, job_id):
+        if job_id in self._unrecorded:
+            job = self.state.get('jobs', job_id)
+            return {'job_id': job_id, 'state': self._reported_state(job)}
         result = self.state.cancel_job(job_id)
         if result['state'] == 'cancelling' and job_id in self._events:
             self._events[job_id].set()
@@ -815,6 +832,10 @@ class Service:
 
     def _update_job(self, id, **values):
         with self.state.mutation('jobs', id) as record:
+            if not record:
+                raise MCPError('NOT_FOUND', 'Missing job record.')
+            if record['state'] in _TERMINAL:
+                return
             if record.get('cancel_requested') and values.get('state') not in _TERMINAL:
                 values['state'] = 'cancelling'
             if 'stage' in values and values['stage'] != record.get('stage') and 'progress' not in values:
@@ -877,13 +898,20 @@ class Service:
                     self._execute(job)
                 finally:
                     lock.release()
-            except MCPError as error:
-                self._update_job(id, state='cancelled' if error.code == 'CANCELLED' else 'failed',
-                                 error={'code': error.code, 'message': str(error)})
             except Exception as error:
-                self._update_job(id, state='failed', error={'code': 'JOB_FAILED',
-                                                          'message': 'Local job failed (' + type(error).__name__ + ').',
-                                                          'diagnostic': _failure_diagnostic(error)})
+                try:
+                    if isinstance(error, MCPError):
+                        self._update_job(id, state='cancelled' if error.code == 'CANCELLED' else 'failed',
+                                         error={'code': error.code, 'message': str(error)})
+                    else:
+                        self._update_job(id, state='failed', error={'code': 'JOB_FAILED',
+                                                                  'message': 'Local job failed (' + type(error).__name__ + ').',
+                                                                  'diagnostic': _failure_diagnostic(error)})
+                except Exception:
+                    # A second failure while persisting the error must not kill
+                    # the sole worker. Startup reconciles stale records on disk.
+                    with self._guard:
+                        self._unrecorded.add(id)
             finally:
                 with self._guard:
                     self._events.pop(id, None)

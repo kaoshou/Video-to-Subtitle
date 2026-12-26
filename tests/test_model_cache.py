@@ -45,6 +45,101 @@ class ModelCacheTests(unittest.TestCase):
             (self.repo / 'refs' / 'main').write_text('test-revision', encoding='utf-8')
         return folder
 
+    def test_direct_model_detection_distinguishes_path_types_and_access_errors(self):
+        direct = self.root / 'direct'
+        self.assertFalse(transcriber.is_direct_model_directory(None))
+        self.assertFalse(transcriber.is_direct_model_directory(direct))
+        self.files()
+        self.assertFalse(transcriber.is_direct_model_directory(self.cache))
+        self.assertTrue(transcriber.is_direct_model_directory(self.snapshot))
+        with patch('os.lstat', side_effect=PermissionError('denied')):
+            with self.assertRaises(PermissionError):
+                transcriber.is_direct_model_directory(self.cache)
+
+    def test_clear_refuses_linked_namespace_before_deleting_anything(self):
+        self.files()
+        outside = self.root / 'shared'
+        outside.mkdir()
+        (outside / 'config.json').write_text('{}')
+        try:
+            (self.repo / 'blobs').symlink_to(outside, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(str(error))
+        ok, message = transcriber.clear_model_cache('medium', self.cache)
+        self.assertFalse(ok, message)
+        self.assertTrue((outside / 'config.json').exists())
+        self.assertTrue((self.snapshot / 'model.bin').exists())
+        self.assertTrue((self.repo / 'refs' / 'main').exists())
+
+    def test_clear_removes_only_selected_hub_cache(self):
+        self.files()
+        other = self.files(self.cache / 'models--mlx-community--whisper-medium' / 'snapshots' / 'other')
+        (self.cache / 'notes.txt').write_text('keep')
+        ok, message = transcriber.clear_model_cache('medium', self.cache, 'cuda')
+        self.assertTrue(ok, message)
+        self.assertFalse(self.repo.exists())
+        self.assertEqual((self.cache / 'notes.txt').read_text(), 'keep')
+        self.assertTrue((other / 'config.json').exists())
+        ok, message = transcriber.clear_model_cache('medium', self.cache, 'mlx')
+        self.assertTrue(ok, message)
+        self.assertFalse(other.parent.parent.exists())
+
+    def test_clear_preserves_custom_directory_and_ambiguous_mixed_cache(self):
+        self.files()
+        self.files(self.cache)
+        ok, message = transcriber.clear_model_cache('medium', self.cache)
+        self.assertFalse(ok, message)
+        self.assertIn('自備', message)
+        self.assertTrue((self.cache / 'config.json').exists())
+        self.assertTrue((self.cache / 'model.bin').exists())
+        self.assertTrue((self.snapshot / 'model.bin').exists())
+
+    def test_clear_reports_missing_unrecognized_or_unsupported_target(self):
+        self.assertFalse(transcriber.clear_model_cache('medium', self.cache)[0])
+        self.repo.mkdir(parents=True)
+        document = self.repo / 'lesson.txt'
+        document.write_text('keep')
+        self.assertFalse(transcriber.clear_model_cache('medium', self.cache)[0])
+        self.assertEqual(document.read_text(), 'keep')
+        self.files()
+        for model, device in (('', 'cpu'), ('custom', 'cpu'), ('medium', 'other')):
+            self.assertFalse(transcriber.clear_model_cache(model, self.cache, device)[0])
+        self.assertTrue((self.snapshot / 'config.json').exists())
+
+    def test_clear_rejects_linked_cache_and_repository_without_traversal(self):
+        self.files()
+        alias = self.root / 'alias'
+        try:
+            alias.symlink_to(self.cache, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(str(error))
+        self.assertFalse(transcriber.clear_model_cache('medium', alias)[0])
+        self.assertTrue((self.snapshot / 'model.bin').exists())
+        original = self.repo.rename(self.root / 'original')
+        self.repo.symlink_to(original, target_is_directory=True)
+        self.assertFalse(transcriber.clear_model_cache('medium', self.cache)[0])
+        self.assertTrue((original / 'refs' / 'main').exists())
+
+    def test_clear_unlinks_hub_snapshot_references_without_touching_target(self):
+        self.files()
+        content = self.root / 'shared'
+        content.write_text('keep')
+        try:
+            (self.snapshot / 'vocabulary.txt').symlink_to(content)
+        except OSError as error:
+            self.skipTest(str(error))
+        ok, message = transcriber.clear_model_cache('medium', self.cache)
+        self.assertTrue(ok, message)
+        self.assertEqual(content.read_text(), 'keep')
+
+    def test_clear_failure_does_not_claim_success(self):
+        self.files()
+        with patch('os.unlink', side_effect=PermissionError('denied')):
+            ok, message = transcriber.clear_model_cache('medium', self.cache)
+        self.assertFalse(ok)
+        self.assertIn('denied', message)
+        self.assertTrue((self.snapshot / 'model.bin').exists())
+
     def test_first_download_loads_exact_snapshot_without_name_lookup(self):
         def transfer(repo_id, **options):
             self.assertEqual(repo_id, 'Systran/faster-whisper-medium')
